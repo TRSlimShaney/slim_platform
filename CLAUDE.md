@@ -11,7 +11,7 @@ The platform the ports share: Port Hydro (`../port_hydro`, Hydro Thunder PC 2000
 - Each port has a `scalefx_game.h`: what `platform/` needs to know of the game, as macros (`docs/engine.md`).
 
 ## Tools (`tools/`)
-- `buildport.py` (each game port's `tools/build.py`), `abrun.py` (its `tools/abcheck.py`), `hidden.py [--timeout S] [--log FILE] -- <command>` (runs nobody watches), `crashaddr.py` (run it from the port's folder, or `--build DIR`), `grab2png.py`, `shotdiff.py`, `shotshift.py`, `pe.py`, `sclfx_diff.py` (the two decomps' SCLFX modules compared).
+- `buildport.py` (each game port's `tools/build.py`), `abrun.py` (its `tools/abcheck.py`), `distport.py` (its `tools/make_dist.py`: the player's package), `hidden.py [--timeout S] [--log FILE] -- <command>` (runs nobody watches), `crashaddr.py` (run it from the port's folder, or `--build DIR`), `grab2png.py`, `shotdiff.py`, `shotshift.py`, `pe.py`, `sclfx_diff.py` (the two decomps' SCLFX modules compared).
 - `crashaddr.py` needs reccmp's `cvdump.exe` (`reccmp==0.1.7` in the venv).
 
 ## The venv
