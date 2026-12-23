@@ -1,0 +1,2 @@
+    ChatLine chat[HTNET_CHAT_KEEP];    /* by id % HTNET_CHAT_KEEP */
+} Lobby;

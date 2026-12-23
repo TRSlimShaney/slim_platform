@@ -1,0 +1,1 @@
+    salt_for(s, from, nonce_s, l->id, salt);

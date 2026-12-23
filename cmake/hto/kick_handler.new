@@ -1,0 +1,20 @@
+        if (!strcmp(cmd, "kick")) {
+            /* the port's (cmake/deps.cmake): the owner removes a member, argv[2] its unit
+               (0-based, as "members" numbers them). The member is told "kicked <its token>
+               removed", the rest get "members" as when one leaves, and its address can't join
+               this lobby again (banned, refused in cmd_join). */
+            int u = (int)(m - l->m);
+            int k = argc >= 3 ? atoi(argv[2]) : -1;
+            if (u != l->owner || k < 0 || k >= HTNET_MAX_UNITS || k == u || !l->m[k].used) {
+                LOG("lobby %u '%s': unit %d can't remove unit %d", l->id, l->name, u + 1, k + 1);
+                members_text(l, text, sizeof text);
+                send_text(s, from, text);
+                return;
+            }
+            l->banned[l->nbanned++ % 16] = l->m[k].addr.sin_addr;
+            snprintf(text, sizeof text, "kicked %08x removed", l->m[k].token);
+            send_text(s, &l->m[k].addr, text);
+            remove_member(s, l, k, "removed by the owner");
+            return;
+        }
+        if (!strcmp(cmd, "startGame")) {

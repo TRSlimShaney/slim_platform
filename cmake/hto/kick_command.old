@@ -1,0 +1,1 @@
+                !strcmp(cmd, "startGame") || !strcmp(cmd, "say") || !strcmp(cmd, "getchat")) &&

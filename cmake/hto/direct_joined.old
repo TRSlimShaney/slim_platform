@@ -1,0 +1,2 @@
+    ht_info_set_int(info, sizeof info, "delay", l->delay);
+    if (l->gopts[0])

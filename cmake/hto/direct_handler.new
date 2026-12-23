@@ -1,0 +1,19 @@
+        if (!strcmp(cmd, "direct")) {
+            /* the port's (cmake/deps.cmake): argv[2] 1, this member agrees to direct
+               connections (only in a lobby that allows them), or 0, it takes that back. A change
+               sends "peers" to everyone who agrees; asking again (a member resends it with its
+               keepalives) gets this member a fresh "peers". */
+            int u = (int)(m - l->m);
+            int on = l->direct && argc >= 3 && atoi(argv[2]) != 0;
+            if (on != m->direct) {
+                m->direct = on;
+                LOG("lobby %u '%s': unit %d %s direct connections", l->id, l->name, u + 1,
+                    on ? "agrees to" : "declines");
+                push_peers(s, l);
+            } else if (on) {
+                peers_text(l, u, text, sizeof text);
+                send_text(s, from, text);
+            }
+            return;
+        }
+        if (!strcmp(cmd, "kick")) {

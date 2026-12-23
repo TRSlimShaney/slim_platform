@@ -1,0 +1,4 @@
+    ht_info_set_int(out, cap, "delay", l->delay);
+    if (l->direct)
+        ht_info_set_int(out, cap, "direct", 1); /* the port's (cmake/deps.cmake) */
+    char id[16];

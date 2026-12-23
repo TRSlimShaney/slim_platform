@@ -1,0 +1,2 @@
+                !strcmp(cmd, "startGame") || !strcmp(cmd, "say") || !strcmp(cmd, "getchat") ||
+                !strcmp(cmd, "kick")) && /* kick: the port's (cmake/deps.cmake) */

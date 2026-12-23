@@ -1,0 +1,6 @@
+    uint32_t say_seq; /* the last chat line taken from this member */
+    uint64_t say_last;
+    /* the port's (cmake/deps.cmake): this member agreed to direct connections ("direct"), so its
+       address goes to the other members who did ("peers") */
+    int direct;
+} Member;

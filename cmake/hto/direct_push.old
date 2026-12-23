@@ -1,0 +1,8 @@
+static void push_members(LobbyServer *s, Lobby *l)
+{
+    char text[1300];
+    members_text(l, text, sizeof text);
+    for (int u = 0; u < HTNET_MAX_UNITS; u++)
+        if (l->m[u].used)
+            send_text(s, &l->m[u].addr, text);
+}

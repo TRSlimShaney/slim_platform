@@ -1,0 +1,3 @@
+    ht_sanitize(l->gopts);
+    l->direct = ht_info_get_int(info, "direct", 0) != 0; /* the port's (cmake/deps.cmake) */
+    l->creator = *from;

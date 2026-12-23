@@ -1,0 +1,5 @@
+    int delay_ms;
+    /* the port's (cmake/deps.cmake): the last members dropped for silence (sweep), so that a
+       late message from one is told why ("kicked <token> timeout"); the oldest gives way */
+    uint32_t dropped[32];
+    int ndropped;

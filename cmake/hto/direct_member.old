@@ -1,0 +1,3 @@
+    uint32_t say_seq; /* the last chat line taken from this member */
+    uint64_t say_last;
+} Member;

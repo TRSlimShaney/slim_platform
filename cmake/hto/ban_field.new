@@ -1,0 +1,6 @@
+    ChatLine chat[HTNET_CHAT_KEEP];    /* by id % HTNET_CHAT_KEEP */
+    /* the port's (cmake/deps.cmake): the addresses of members the owner removed (kick), refused
+       for the rest of the lobby's life; the oldest gives way when it's full */
+    struct in_addr banned[16];
+    int nbanned;
+} Lobby;

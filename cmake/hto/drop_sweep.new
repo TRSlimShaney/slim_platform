@@ -1,0 +1,8 @@
+            {
+                /* the port's (cmake/deps.cmake): tell it why, in case it hears, and remember it */
+                char text[48];
+                snprintf(text, sizeof text, "kicked %08x timeout", l->m[u].token);
+                send_text(s, &l->m[u].addr, text);
+                s->dropped[s->ndropped++ % 32] = l->m[u].token;
+                remove_member(s, l, u, "timed out");
+            }

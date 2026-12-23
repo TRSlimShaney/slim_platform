@@ -1,0 +1,38 @@
+/* the port's (cmake/deps.cmake): direct connections. In a lobby whose creator allows them, a
+   member who agrees ("direct <token> 1") is sent "peers": the addresses, as this server sees them,
+   of the other members who agreed, keyed a<unit>. Nobody else is ever sent an address, and the
+   address of a member who hasn't agreed (or took it back) is never sent. */
+static void peers_text(const Lobby *l, int to, char *out, size_t cap)
+{
+    char info[700] = "";
+    ht_info_set_int(info, sizeof info, "ver", (int)l->ver);
+    for (int u = 0; u < HTNET_MAX_UNITS; u++)
+        if (u != to && l->m[u].used && l->m[u].direct) {
+            char key[8];
+            snprintf(key, sizeof key, "a%d", u);
+            ht_info_set(info, sizeof info, key, addr_str(&l->m[u].addr));
+        }
+    snprintf(out, cap, "peers\n%s", info);
+}
+
+static void push_peers(LobbyServer *s, Lobby *l)
+{
+    char text[800];
+    if (!l->direct)
+        return;
+    for (int u = 0; u < HTNET_MAX_UNITS; u++)
+        if (l->m[u].used && l->m[u].direct) {
+            peers_text(l, u, text, sizeof text);
+            send_text(s, &l->m[u].addr, text);
+        }
+}
+
+static void push_members(LobbyServer *s, Lobby *l)
+{
+    char text[1300];
+    members_text(l, text, sizeof text);
+    for (int u = 0; u < HTNET_MAX_UNITS; u++)
+        if (l->m[u].used)
+            send_text(s, &l->m[u].addr, text);
+    push_peers(s, l); /* the port's: a member gone is gone from them too */
+}

@@ -1,0 +1,6 @@
+            /* the port's (cmake/deps.cmake): a member dropped for silence is told so */
+            int timed_out = 0;
+            for (int d = 0; d < 32 && d < s->ndropped; d++)
+                if (token && s->dropped[d] == token)
+                    timed_out = 1;
+            snprintf(text, sizeof text, "kicked %s%s", argv[1], timed_out ? " timeout" : "");

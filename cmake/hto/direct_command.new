@@ -1,0 +1,1 @@
+                !strcmp(cmd, "kick") || !strcmp(cmd, "direct")) && /* kick, direct: the port's (cmake/deps.cmake) */

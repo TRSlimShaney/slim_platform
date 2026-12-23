@@ -1,0 +1,5 @@
+    int nbanned;
+    /* the port's (cmake/deps.cmake): the creator allows direct connections (createLobby's
+       "direct"); members who agree learn each other's addresses ("peers") */
+    int direct;
+} Lobby;

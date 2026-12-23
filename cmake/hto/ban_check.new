@@ -1,0 +1,9 @@
+    /* the port's (cmake/deps.cmake): an address the owner removed (kick) is refused, before the
+       password, so a banned player can't use the challenge to try passwords */
+    for (int b = 0; b < l->nbanned && b < 16; b++)
+        if (l->banned[b].s_addr == from->sin_addr.s_addr) {
+            LOG("lobby %u '%s': %s was removed, refused", l->id, l->name, addr_str(from));
+            reject(s, from, nonce_s, "banned");
+            return;
+        }
+    salt_for(s, from, nonce_s, l->id, salt);

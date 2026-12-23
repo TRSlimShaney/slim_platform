@@ -1,0 +1,1 @@
+            snprintf(text, sizeof text, "kicked %s", argv[1]);
