@@ -88,6 +88,9 @@ const char *__cdecl port_GpuName(void);
 void __cdecl port_GpuClear(unsigned int colour, int depth);
 void __cdecl port_GpuSetState(const PortGpuState *state);
 void __cdecl port_GpuDrawTriangles(const PortGpuVertex *v, int count);  /* count vertices */
+/* 1: what is drawn from here isn't to be seen (Offroad's steps, with frames drawn between them), so clears
+   and draws do nothing; textures and meshes are still made. 0: drawn again. */
+void __cdecl port_GpuSkip(int on);
 /* With the state's twin: the second u, v of each of the next draw's count vertices (2 floats each),
    before port_GpuDrawTriangles. */
 void __cdecl port_GpuSetUV2(const float *uv2, int count);

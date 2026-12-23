@@ -39,10 +39,14 @@ void __cdecl port_MemAddWatched(void *base, unsigned int size);  /* port_MemAddR
 void __cdecl port_MemTrackStart(void);
 void __cdecl port_MemTrackStop(void);
 unsigned int __cdecl port_MemTrackPages(void);
+/* 1: from the next Start on the sections stay read-only between a Stop and the next Start too, which makes
+   both cheap (Offroad's fps setting: one of each a frame); 0: writable again, for code that writes them some
+   other way (a load, a menu). Not between a Start and its Stop. */
+void __cdecl port_MemTrackKeep(int on);
 /* a page of a section written while tracking, which a fault handler of the caller's let through (it would
    have been caught otherwise) */
 void __cdecl port_MemTrackNote(void *page);
-/* before a system call writes into buf (a file read): while tracking, its pages written first from user mode
+/* before a system call writes into buf (a file read): while tracking (or kept), its pages written first from user mode
    (each one's first byte, the same), so they are noted and writable (the call would fail on a read-only one) */
 void __cdecl port_MemTouch(void *buf, unsigned int size);  /* the pages written in the last Start..Stop */
 /* the pages written in the last Start..Stop copied into the snapshot, or back from it */

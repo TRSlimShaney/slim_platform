@@ -90,6 +90,24 @@ static volatile LONG s_pageCount;
 static volatile int s_tracking;
 static PVOID s_handler;
 
+/* port_MemTrackKeep: the sections stay read-only between one Start..Stop and the next, and only the pages
+   written since are made read-only again, rather than all of a game's 40 MB each time (1.5 ms a frame of
+   Offroad's fps setting). A page written in many in a row stays writable and counts as written every time:
+   copying it costs far less than the fault that would find it out. */
+#define HOT_STREAK 12          /* written in this many in a row: hot */
+#define HOT_RELEARN 1024       /* after this many, found out again */
+typedef struct PageUse {
+    unsigned int last;         /* the tracking it was last written in */
+    unsigned int streak;
+} PageUse;
+static int s_keep, s_kept;     /* asked for; the sections are read-only now but for the pages in these */
+static unsigned char **s_open[2], **s_hot;  /* writable since the last Start (s_openNow's), and hot */
+static int s_openNow;
+static volatile LONG s_openCount[2];
+static LONG s_hotCount;
+static PageUse *s_use[MAX_REGIONS];
+static unsigned int s_trackNo = 1;
+
 static int region_Of(const unsigned char *p)
 {
     int i;
@@ -101,47 +119,134 @@ static int region_Of(const unsigned char *p)
 }
 
 /* a write to a read-only page of a section while tracking: noted, the page made writable again */
+static void list_Add(unsigned char **list, volatile LONG *count, unsigned char *page)
+{
+    LONG i = InterlockedIncrement(count) - 1;  /* any thread's write is noted */
+
+    if (i < (LONG)MAX_PAGES)
+        list[i] = page;
+    else
+        InterlockedDecrement(count);
+}
+
 static LONG CALLBACK track_Fault(EXCEPTION_POINTERS *e)
 {
     EXCEPTION_RECORD *r = e->ExceptionRecord;
     unsigned char *page;
     DWORD old;
 
-    if (!s_tracking || r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->NumberParameters < 2
+    if ((!s_tracking && !s_kept) || r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->NumberParameters < 2
         || r->ExceptionInformation[0] != 1)
         return EXCEPTION_CONTINUE_SEARCH;
     page = (unsigned char *)(r->ExceptionInformation[1] & ~(ULONG_PTR)(PAGE - 1));
     if (region_Of(page) < 0 || !VirtualProtect(page, PAGE, PAGE_READWRITE, &old))
         return EXCEPTION_CONTINUE_SEARCH;
-    {
-        LONG i = InterlockedIncrement(&s_pageCount) - 1;  /* any thread's write is noted */
-
-        if (i < (LONG)MAX_PAGES)
-            s_pages[i] = page;
-        else
-            InterlockedDecrement(&s_pageCount);
-    }
+    if (s_tracking)
+        list_Add(s_pages, &s_pageCount, page);
+    if (s_kept)
+        list_Add(s_open[s_openNow], &s_openCount[s_openNow], page);
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
 void __cdecl port_MemTrackNote(void *page)
 {
-    LONG i;
-
-    if (!s_tracking || region_Of(page) < 0)
+    if (region_Of(page) < 0)
         return;
-    i = InterlockedIncrement(&s_pageCount) - 1;
-    if (i < (LONG)MAX_PAGES)
-        s_pages[i] = page;
-    else
-        InterlockedDecrement(&s_pageCount);
+    if (s_tracking)
+        list_Add(s_pages, &s_pageCount, page);
+    if (s_kept)
+        list_Add(s_open[s_openNow], &s_openCount[s_openNow], page);
+}
+
+static void sections_Protect(DWORD how)
+{
+    DWORD old;
+    int i;
+
+    for (i = 0; i < s_count; i++) {
+        if (!s_regions[i].watched)
+            VirtualProtect(s_regions[i].base, s_regions[i].size, how, &old);
+    }
+}
+
+void __cdecl port_MemTrackKeep(int on)
+{
+    s_keep = on;
+    if (!on && s_kept) {
+        s_kept = 0;
+        sections_Protect(PAGE_READWRITE);
+    }
+}
+
+/* the lists port_MemTrackKeep needs, empty; 0 if there is no memory for them */
+static int kept_Room(void)
+{
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        if (!s_open[i] && !(s_open[i] = malloc(MAX_PAGES * sizeof(*s_open[i]))))
+            return 0;
+        s_openCount[i] = 0;
+    }
+    if (!s_hot && !(s_hot = malloc(MAX_PAGES * sizeof(*s_hot))))
+        return 0;
+    s_hotCount = 0;
+    for (i = 0; i < s_count; i++) {
+        if (!s_regions[i].watched && !s_use[i] && !(s_use[i] = calloc(s_regions[i].size / PAGE + 1, sizeof(*s_use[i]))))
+            return 0;
+    }
+    return 1;
+}
+
+/* a Start with the sections kept: the pages written since the last read-only again but for the hot ones,
+   which are noted as written */
+static void kept_Start(void)
+{
+    unsigned char **open = s_open[s_openNow], *from = NULL, *to = NULL;
+    LONG i, n = s_openCount[s_openNow];
+    DWORD old;
+
+    if (n > (LONG)MAX_PAGES)
+        n = MAX_PAGES;
+    s_openCount[s_openNow ^ 1] = 0;
+    s_openNow ^= 1;
+    if (s_trackNo % HOT_RELEARN == 0) {
+        for (i = 0; i < s_hotCount; i++)
+            VirtualProtect(s_hot[i], PAGE, PAGE_READONLY, &old);
+        s_hotCount = 0;
+    }
+    for (i = 0; i < n; i++) {
+        int region = region_Of(open[i]);
+        PageUse *u = &s_use[region][(open[i] - s_regions[region].base) / PAGE];
+
+        if (u->last == s_trackNo)
+            continue;  /* noted twice */
+        u->streak = u->last == s_trackNo - 1 ? u->streak + 1 : 1;
+        u->last = s_trackNo;
+        if (u->streak >= HOT_STREAK && s_hotCount < (LONG)MAX_PAGES) {
+            u->streak = 0;
+            s_hot[s_hotCount++] = open[i];
+            continue;
+        }
+        if (open[i] != to) {  /* a run of pages in one call */
+            if (from)
+                VirtualProtect(from, to - from, PAGE_READONLY, &old);
+            from = open[i];
+        }
+        to = open[i] + PAGE;
+    }
+    if (from)
+        VirtualProtect(from, to - from, PAGE_READONLY, &old);
+    s_trackNo++;
+    memcpy(s_pages, s_hot, s_hotCount * sizeof(*s_pages));
+    s_pageCount = s_hotCount;
 }
 
 void __cdecl port_MemTouch(void *buf, unsigned int size)
 {
     volatile unsigned char *p, *end;
 
-    if (!s_tracking || !size)
+    if ((!s_tracking && !s_kept) || !size)
         return;
     end = (unsigned char *)buf + size;
     for (p = buf; p < end; p = (unsigned char *)(((ULONG_PTR)p & ~(ULONG_PTR)(PAGE - 1)) + PAGE))
@@ -150,7 +255,6 @@ void __cdecl port_MemTouch(void *buf, unsigned int size)
 
 void __cdecl port_MemTrackStart(void)
 {
-    DWORD old;
     int i;
 
     if (!s_pages && !(s_pages = malloc(MAX_PAGES * sizeof(*s_pages))))
@@ -162,24 +266,24 @@ void __cdecl port_MemTrackStart(void)
         if (s_regions[i].watched)
             ResetWriteWatch(s_regions[i].base, s_regions[i].size);
     }
-    s_tracking = 1;
-    for (i = 0; i < s_count; i++) {
-        if (!s_regions[i].watched)
-            VirtualProtect(s_regions[i].base, s_regions[i].size, PAGE_READONLY, &old);
+    if (s_kept) {
+        kept_Start();
+        s_tracking = 1;
+        return;
     }
+    s_kept = s_keep && kept_Room();
+    s_tracking = 1;
+    sections_Protect(PAGE_READONLY);
 }
 
 void __cdecl port_MemTrackStop(void)
 {
-    DWORD old;
     ULONG_PTR n;
     ULONG gran;
     int i;
 
-    for (i = 0; i < s_count; i++) {
-        if (!s_regions[i].watched)
-            VirtualProtect(s_regions[i].base, s_regions[i].size, PAGE_READWRITE, &old);
-    }
+    if (!s_kept)
+        sections_Protect(PAGE_READWRITE);
     s_tracking = 0;
     for (i = 0; i < s_count; i++) {
         if (!s_regions[i].watched || s_pageCount >= (LONG)MAX_PAGES)

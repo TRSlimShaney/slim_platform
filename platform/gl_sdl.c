@@ -483,13 +483,39 @@ static const char *s_smaaFs[3] = {
     "}\n",
 };
 
-static int gl_activate(void)
+static int gl_current(void)
 {
     if (!s_ctx)
         return 0;
     if (SDL_GL_GetCurrentContext() != s_ctx && SDL_GL_MakeCurrent(port_GetWindow(), s_ctx) != 0)
         return 0;
     return 1;
+}
+
+/* Triangles waiting to be drawn: small draws in a row with the same state go to the GPU as one (Offroad's
+   renderer hands them over a triangle at a time). Whatever else touches the GPU or the target starts with
+   gl_activate, which draws them first. */
+#define BATCH_MAX 3072
+static PortGpuVertex s_batch[BATCH_MAX];
+static PortGpuState s_batchState;
+static int s_batchCount;
+static int s_skip;  /* port_GpuSkip */
+static void gl_drawTriangles(const PortGpuState *s, const PortGpuVertex *v, int count);
+
+static void gl_batchDraw(void)
+{
+    int n = s_batchCount;
+
+    s_batchCount = 0;
+    if (n && gl_current())
+        gl_drawTriangles(&s_batchState, s_batch, n);
+}
+
+static int gl_activate(void)
+{
+    if (s_batchCount)
+        gl_batchDraw();
+    return gl_current();
 }
 
 static int gl_load(void)
@@ -1215,11 +1241,16 @@ const char *__cdecl port_GpuName(void)
     return s_name;
 }
 
+void __cdecl port_GpuSkip(int on)
+{
+    s_skip = on;
+}
+
 void __cdecl port_GpuClear(unsigned int colour, int depth)
 {
     GLbitfield mask = 0;
 
-    if (!gl_activate())
+    if (s_skip || !gl_activate())
         return;
     gl_bindTarget();
     if (colour != 0xFFFFFFFF) {
@@ -1248,10 +1279,28 @@ void __cdecl port_GpuSetUV2(const float *uv2, int count)
 
 void __cdecl port_GpuDrawTriangles(const PortGpuVertex *v, int count)
 {
-    const PortGpuState *s = &s_state;
-
-    if (count <= 0 || !gl_activate())
+    if (count <= 0)
         return;
+    if (s_skip) {
+        s_uv2 = NULL;
+        return;
+    }
+    if (count > BATCH_MAX / 8 || (s_state.twin && s_uv2 != NULL)) {
+        if (gl_activate())
+            gl_drawTriangles(&s_state, v, count);
+        return;
+    }
+    s_uv2 = NULL;
+    if (s_batchCount && (s_batchCount + count > BATCH_MAX || memcmp(&s_batchState, &s_state, sizeof(s_state))))
+        gl_batchDraw();
+    if (!s_batchCount)
+        s_batchState = s_state;
+    memcpy(s_batch + s_batchCount, v, count * sizeof(*v));
+    s_batchCount += count;
+}
+
+static void gl_drawTriangles(const PortGpuState *s, const PortGpuVertex *v, int count)
+{
     gl_bindTarget();
     gl.UseProgram(s_prog);
     gl.BindVertexArray(s_vao);
@@ -1417,7 +1466,7 @@ void __cdecl port_GpuDrawMesh(int mesh, int strip, int first, int count, const P
         range[PORT_GPU_MAX_LIGHTS], att[PORT_GPU_MAX_LIGHTS][3];
     int i, lights;
 
-    if (!buf || count <= 0 || !gl_activate())
+    if (s_skip || !buf || count <= 0 || !gl_activate())
         return;
     gl_bindTarget();
     gl.UseProgram(s_meshProg);
@@ -1624,13 +1673,25 @@ void __cdecl port_GpuUploadTexture(int slot, const unsigned short *pixels, int p
     }
 }
 
+extern double port_gpuTexMs, port_gpuSwapMs, port_gpuWaitMs;  /* below */
+extern int port_gpuTexCount;
+
+static double gl_ms(Uint64 since)
+{
+    return (double)(SDL_GetPerformanceCounter() - since) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+}
+
 int __cdecl port_GpuUploadTextureARGB(int slot, const unsigned int *texels, int w, int h)
 {
+    Uint64 t0 = SDL_GetPerformanceCounter();
+
     if (slot <= 0 || slot >= PORT_GPU_MAX_TEXTURES || !s_tex[slot] || !texels || !gl_activate())
         return 0;
     gl.ActiveTexture(GL_TEXTURE0);
     gl.BindTexture(GL_TEXTURE_2D, s_tex[slot]);
     gl_uploadMips(texels, w, h);
+    port_gpuTexMs += gl_ms(t0);
+    port_gpuTexCount++;
     s_texW[slot] = (unsigned short)w;
     s_texH[slot] = (unsigned short)h;
     return gl.GetError() == GL_NO_ERROR;
@@ -1638,7 +1699,7 @@ int __cdecl port_GpuUploadTextureARGB(int slot, const unsigned int *texels, int 
 
 void __cdecl port_GpuSceneDone(void)
 {
-    if (!s_smaaOk || !gl_activate())
+    if (s_skip || !s_smaaOk || !gl_activate())
         return;
     gl_smaaRun();
     gl.BindFramebuffer(GL_READ_FRAMEBUFFER, s_smaaFbo[SMAA_OUT]);
@@ -1672,6 +1733,11 @@ void __cdecl port_GpuReadFrame(unsigned short *pixels, int pitch)
                (size_t)s_width * 2);
     gl_bindTarget();
 }
+
+/* a game's --frame-times: what a frame spent in the texture uploads, the swap and the wait after it; the
+   game clears them */
+double port_gpuTexMs, port_gpuSwapMs, port_gpuWaitMs;
+int port_gpuTexCount;
 
 double port_gpuReadMs;  /* --frame-times: time in the depth reads, cleared by frame_port.c */
 
@@ -2157,6 +2223,7 @@ void __cdecl port_GpuPresent(void)
     SDL_Window *window = port_GetWindow();
     int ww, wh, dw, dh, x, y;
     int overlayShot;
+    Uint64 t0;
 
     if (!gl_activate())
         return;
@@ -2188,8 +2255,12 @@ void __cdecl port_GpuPresent(void)
        target, it captured the target instead (a 4:3 frame at the left of a wide window, the
        rest old pixels; found in play 2026-11-24). */
     gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    t0 = SDL_GetPerformanceCounter();
     SDL_GL_SwapWindow(window);
+    port_gpuSwapMs += gl_ms(t0);
+    t0 = SDL_GetPerformanceCounter();
     gl_frameQueue();
+    port_gpuWaitMs += gl_ms(t0);
     if (s_changed && s_aa != s_aaBuilt) {
         /* the Esc menu chose another anti-aliasing: SMAA is built again for it, between frames */
         gl_smaaFree();
