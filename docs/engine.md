@@ -64,6 +64,9 @@ server build (`scalefx_add_lobby`: a game name and protocol number of its own, s
 
 Code that reads a game's memory and is shared, compiled into each game with its convention:
 
+- `rain.c` (`rain.h`): rain round the camera, for the picture only. Each drop's place depends on the clock
+  alone, and a ray through the world (`room.c`'s `port_RoomCast`) finds what shelters it. The game gives the
+  clock, the camera and its world, and draws the streaks. Port Hydro's WEATHER setting uses it.
 - `room.c` (`room.h`): enhanced audio's room measure. Rays from points in the camera's sector against
   the faces of the sectors drawn from it give how enclosed it is, for the output's reverb. SCLFX's sector,
   group, face and mesh layouts are the same in both games; each gives its world through a struct of
