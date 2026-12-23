@@ -1,8 +1,7 @@
 /* gamemem.c - the game's memory (port_gamemem.h): its regions saved, put back and hashed.
  *
  * Both games' rollback keeps its undo log here (Hydro's rollback_port.c, Offroad's rollback_sdl.c), and
- * Offroad's fps setting its saves; Hydro's frame_port.c keeps its own (with the game arena's free middle
- * left out, and the step before's kept for blending). Normal C conventions.
+ * their fps settings' saves (Hydro's frame_port.c by snapshots followed, below). Normal C conventions.
  *
  * Saving or comparing all of it costs milliseconds (Offroad's is 64 MB): the write tracking finds
  * the pages a step or a frame wrote, and only those are copied.
@@ -27,6 +26,10 @@ typedef struct Region {
 struct PortMemSnap {
     unsigned int size;
     unsigned char *data;
+    /* followed (port_MemFollow): the pages that may differ from the memory */
+    unsigned char *stale;          /* by page, counted through the regions: in the list */
+    unsigned int *list, count;
+    unsigned char all[MAX_REGIONS];  /* a region's all */
 };
 
 static Region s_regions[MAX_REGIONS];
@@ -107,6 +110,20 @@ static volatile LONG s_openCount[2];
 static LONG s_hotCount;
 static PageUse *s_use[MAX_REGIONS];
 static unsigned int s_trackNo = 1;
+
+/* the pages the calls below take: s_pages, or while snapshots are followed what a Start..Stop gathered */
+static unsigned char **s_list;
+static unsigned int s_listCount;
+
+/* --- snapshots followed: state (the code is below) */
+#define MAX_FOLLOWED 4
+static PortMemSnap *s_followed[MAX_FOLLOWED];
+static int s_followCount;
+static int s_follow;               /* port_MemFollowOn */
+static int s_userOn;               /* a caller's Start..Stop is open meanwhile */
+static unsigned char **s_user;     /* and the pages written in it so far */
+static unsigned int s_userCount;
+static void follow_Cut(int userOn);
 
 static int region_Of(const unsigned char *p)
 {
@@ -253,7 +270,7 @@ void __cdecl port_MemTouch(void *buf, unsigned int size)
         *p = *p;
 }
 
-void __cdecl port_MemTrackStart(void)
+static void track_Open(int protect)
 {
     int i;
 
@@ -266,6 +283,8 @@ void __cdecl port_MemTrackStart(void)
         if (s_regions[i].watched)
             ResetWriteWatch(s_regions[i].base, s_regions[i].size);
     }
+    if (!protect)
+        return;
     if (s_kept) {
         kept_Start();
         s_tracking = 1;
@@ -276,27 +295,56 @@ void __cdecl port_MemTrackStart(void)
     sections_Protect(PAGE_READONLY);
 }
 
-void __cdecl port_MemTrackStop(void)
+/* the watched regions' written pages added to s_pages; reset: from here on only those written after */
+static void watched_Take(int reset)
 {
     ULONG_PTR n;
     ULONG gran;
     int i;
 
-    if (!s_kept)
-        sections_Protect(PAGE_READWRITE);
-    s_tracking = 0;
     for (i = 0; i < s_count; i++) {
         if (!s_regions[i].watched || s_pageCount >= (LONG)MAX_PAGES)
             continue;
         n = MAX_PAGES - s_pageCount;
-        if (GetWriteWatch(0, s_regions[i].base, s_regions[i].size, (PVOID *)(s_pages + s_pageCount), &n, &gran) == 0)
+        if (GetWriteWatch(reset ? WRITE_WATCH_FLAG_RESET : 0, s_regions[i].base, s_regions[i].size, (PVOID *)(s_pages + s_pageCount), &n, &gran) == 0)
             s_pageCount += (LONG)n;
     }
 }
 
+static void track_Close(void)
+{
+    if (s_tracking && !s_kept)
+        sections_Protect(PAGE_READWRITE);
+    s_tracking = 0;
+    watched_Take(0);
+}
+
+void __cdecl port_MemTrackStart(void)
+{
+    if (s_follow) {
+        s_userCount = 0;
+        follow_Cut(1);
+        return;
+    }
+    track_Open(1);
+}
+
+void __cdecl port_MemTrackStop(void)
+{
+    if (s_follow) {
+        follow_Cut(0);
+        s_list = s_user;
+        s_listCount = s_userCount;
+        return;
+    }
+    track_Close();
+    s_list = s_pages;
+    s_listCount = (unsigned int)s_pageCount;
+}
+
 unsigned int __cdecl port_MemTrackPages(void)
 {
-    return (unsigned int)s_pageCount;
+    return s_listCount;
 }
 
 /* a written page's place in a snapshot, and how much of it is the region's */
@@ -320,18 +368,18 @@ void __cdecl port_MemSaveTracked(PortMemSnap *snap)
 {
     unsigned int i, off, size;
 
-    for (i = 0; i < (unsigned int)s_pageCount; i++)
-        if (page_At(s_pages[i], &off, &size))
-            memcpy(snap->data + off, s_pages[i], size);
+    for (i = 0; i < s_listCount; i++)
+        if (page_At(s_list[i], &off, &size))
+            memcpy(snap->data + off, s_list[i], size);
 }
 
 void __cdecl port_MemRestoreTracked(const PortMemSnap *snap)
 {
     unsigned int i, off, size;
 
-    for (i = 0; i < (unsigned int)s_pageCount; i++)
-        if (page_At(s_pages[i], &off, &size))
-            memcpy(s_pages[i], snap->data + off, size);
+    for (i = 0; i < s_listCount; i++)
+        if (page_At(s_list[i], &off, &size))
+            memcpy(s_list[i], snap->data + off, size);
 }
 
 /* --- the undo log */
@@ -379,19 +427,19 @@ void __cdecl port_MemUndoTake(PortMemSnap *base, PortMemUndo *undo)
 {
     unsigned int i, n = 0, off, size;
 
-    if (!undo_Room(undo, (unsigned int)s_pageCount)) {
-        fprintf(stderr, "port: game memory: no room to keep %ld pages\n", (long)s_pageCount);
+    if (!undo_Room(undo, s_listCount)) {
+        fprintf(stderr, "port: game memory: no room to keep %u pages\n", s_listCount);
         undo->count = 0;
         return;
     }
-    for (i = 0; i < (unsigned int)s_pageCount; i++) {
-        if (!page_At(s_pages[i], &off, &size))
+    for (i = 0; i < s_listCount; i++) {
+        if (!page_At(s_list[i], &off, &size))
             continue;
-        undo->page[n] = s_pages[i];
+        undo->page[n] = s_list[i];
         undo->off[n] = off;
         undo->size[n] = size;
         memcpy(undo->data + (size_t)n * PAGE, base->data + off, size);
-        memcpy(base->data + off, s_pages[i], size);
+        memcpy(base->data + off, s_list[i], size);
         n++;
     }
     undo->count = n;
@@ -454,6 +502,194 @@ static int chunk_Differs(const unsigned char *a, const unsigned char *b, unsigne
     for (i = size & ~3u; i < size; i++)
         acc |= a[i] ^ b[i];
     return acc != 0;
+}
+
+/* --- snapshots followed (port_gamemem.h)
+ *
+ * The write tracking runs all the time between the calls here, and each snapshot has a list of the pages written
+ * since it and the memory were last the same: a save or a restore copies those. A save makes the pages written
+ * so far read-only again, to find the next writes; a restore leaves them writable, and they count as written
+ * from then on: a frame between steps is a restore, a draw and a restore, over much the same pages each time. */
+
+static unsigned int region_Page0(int region)
+{
+    unsigned int n = 0;
+    int i;
+
+    for (i = 0; i < region; i++)
+        n += (s_regions[i].size + PAGE - 1) / PAGE;
+    return n;
+}
+
+static void stale_Add(PortMemSnap *s, unsigned int page)
+{
+    if (!s->stale[page]) {
+        s->stale[page] = 1;
+        s->list[s->count++] = page;
+    }
+}
+
+int __cdecl port_MemFollow(PortMemSnap *snap)
+{
+    unsigned int pages = region_Page0(s_count);
+
+    if (s_followCount == MAX_FOLLOWED)
+        return 0;
+    if (!s_user && !(s_user = malloc(MAX_PAGES * sizeof(*s_user))))
+        return 0;
+    snap->stale = calloc(pages, 1);
+    snap->list = malloc(pages * sizeof(*snap->list));
+    if (!snap->stale || !snap->list)
+        return 0;
+    snap->count = 0;
+    memset(snap->all, 1, sizeof(snap->all));
+    s_followed[s_followCount++] = snap;
+    return 1;
+}
+
+/* the pages in s_pages, and what wasn't tracked, given to the snapshots and to the caller's Start..Stop */
+static void follow_Give(void)
+{
+    LONG i, n = s_pageCount < (LONG)MAX_PAGES ? s_pageCount : (LONG)MAX_PAGES;
+    int k, r;
+
+    for (i = 0; i < n; i++) {
+        unsigned int page = 0;
+
+        for (r = 0; r < s_count; r++) {
+            if (s_pages[i] >= s_regions[r].base && s_pages[i] < s_regions[r].base + s_regions[r].size) {
+                page += (unsigned int)(s_pages[i] - s_regions[r].base) / PAGE;
+                break;
+            }
+            page += (s_regions[r].size + PAGE - 1) / PAGE;
+        }
+        if (r == s_count)
+            continue;
+        for (k = 0; k < s_followCount; k++)
+            stale_Add(s_followed[k], page);
+    }
+    for (k = 0; k < s_followCount; k++) {
+        for (r = 0; r < s_count; r++) {
+            if ((!s_tracking && !s_regions[r].watched) || n == (LONG)MAX_PAGES)
+                s_followed[k]->all[r] = 1;
+        }
+    }
+}
+
+static void follow_Close(void)
+{
+    LONG n;
+
+    if (!s_pages)
+        return;
+    watched_Take(0);
+    follow_Give();
+    n = s_pageCount;
+    if (s_userOn && s_userCount + n <= MAX_PAGES) {
+        memcpy(s_user + s_userCount, s_pages, n * sizeof(*s_pages));
+        s_userCount += n;
+    }
+    if (s_tracking && !s_kept)
+        sections_Protect(PAGE_READWRITE);
+    s_tracking = 0;
+}
+
+static void follow_Open(void)
+{
+    track_Open(s_follow == 2 || s_userOn);
+}
+
+static void follow_Cut(int userOn)
+{
+    follow_Close();
+    s_userOn = userOn;
+    follow_Open();
+}
+
+void __cdecl port_MemFollowOn(int how)
+{
+    int k;
+
+    if (how == s_follow)
+        return;
+    if (s_follow)
+        follow_Close();
+    s_follow = how;
+    port_MemTrackKeep(how == 2);
+    if (how)
+        follow_Open();
+    else
+        for (k = 0; k < s_followCount; k++)
+            memset(s_followed[k]->all, 1, sizeof(s_followed[k]->all));
+}
+
+static int chunk_Differs(const unsigned char *a, const unsigned char *b, unsigned int size);
+
+/* snap and the memory made the same, one way or the other */
+static void follow_Copy(PortMemSnap *snap, int restore)
+{
+    unsigned int page0 = 0, i, at, n;
+    int r, k;
+
+    for (r = 0; r < s_count; r++) {
+        unsigned char *mem = s_regions[r].base, *copy = snap->data + s_regions[r].off;
+        unsigned int size = s_regions[r].size, pages = (size + PAGE - 1) / PAGE;
+
+        if (snap->all[r] && !restore)
+            memcpy(copy, mem, size);
+        for (i = 0; i < (snap->all[r] ? restore ? pages : 0 : snap->count); i++) {
+            unsigned int page = snap->all[r] ? i : snap->list[i] - page0;
+
+            if (page >= pages)
+                continue;  /* another region's */
+            at = page * PAGE;
+            n = size - at < PAGE ? size - at : PAGE;
+            if (!restore) {
+                memcpy(copy + at, mem + at, n);
+                continue;
+            }
+            if (snap->all[r] && !chunk_Differs(mem + at, copy + at, n))
+                continue;
+            memcpy(mem + at, copy + at, n);
+            for (k = 0; k < s_followCount; k++)
+                if (s_followed[k] != snap)
+                    stale_Add(s_followed[k], page0 + page);
+        }
+        page0 += pages;
+    }
+    for (i = 0; i < snap->count; i++)
+        snap->stale[snap->list[i]] = 0;
+    snap->count = 0;
+    memset(snap->all, s_follow ? 0 : 1, sizeof(snap->all));
+}
+
+void __cdecl port_MemFollowSave(PortMemSnap *snap)
+{
+    if (s_follow)
+        follow_Close();
+    follow_Copy(snap, 0);
+    if (s_follow)
+        follow_Open();
+}
+
+void __cdecl port_MemFollowRestore(PortMemSnap *snap)
+{
+    if (s_follow && s_pages) {
+        watched_Take(1);
+        follow_Give();
+    }
+    follow_Copy(snap, 1);
+}
+
+const void *__cdecl port_MemSnapAt(const PortMemSnap *snap, const void *p, unsigned int size)
+{
+    const unsigned char *a = p;
+    int i;
+
+    for (i = 0; i < s_count; i++)
+        if (a >= s_regions[i].base && a + size <= s_regions[i].base + s_regions[i].size)
+            return snap->data + s_regions[i].off + (a - s_regions[i].base);
+    return NULL;
 }
 
 void __cdecl port_MemRestore(const PortMemSnap *snap)

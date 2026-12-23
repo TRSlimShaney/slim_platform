@@ -53,6 +53,20 @@ void __cdecl port_MemTouch(void *buf, unsigned int size);  /* the pages written 
 void __cdecl port_MemSaveTracked(PortMemSnap *snap);
 void __cdecl port_MemRestoreTracked(const PortMemSnap *snap);
 
+/* Snapshots followed: kept so that saving into one, or putting it back, copies only the pages written since it and
+   the memory were last the same. For more than one, each saved and put back at its own times (Hydro's fps setting:
+   the memory as a step's draw starts, after the step, and the step before's), and a Start..Stop above may be open
+   meanwhile (its rollback's). port_MemFollow: from now on this one is (up to 4; 0 if it can't be), after every region
+   is named. port_MemFollowOn: 0 nothing is tracked (a save copies everything, a restore what differs), 1 the watched
+   heaps are, 2 the sections too (read-only, as port_MemTrackKeep's: not over code that has the system write into
+   them, but for port_MemTouch). */
+int __cdecl port_MemFollow(PortMemSnap *snap);
+void __cdecl port_MemFollowOn(int how);
+void __cdecl port_MemFollowSave(PortMemSnap *snap);
+void __cdecl port_MemFollowRestore(PortMemSnap *snap);
+/* where size bytes of the memory at p are in a snapshot; NULL if they aren't in one region */
+const void *__cdecl port_MemSnapAt(const PortMemSnap *snap, const void *p, unsigned int size);
+
 /* An undo log, for going back steps (rollback): a base snapshot kept as the memory is when a step
    starts, and for each step the pages it wrote as they were before it. Each step runs tracked
    (Start..Stop above); after it, port_MemUndoTake keeps the pages it wrote as base has them, then
