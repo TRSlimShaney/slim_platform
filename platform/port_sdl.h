@@ -112,6 +112,20 @@ void port_JoySetFfbGain(int percent);  /* ffb-gain: the arcade force times perce
 #define PORT_CONTROLLER_GAMEPAD 2
 void port_JoySetController(int kind);  /* controller: port_JoyIsWheel's answer */
 void port_JoySetFocus(int on);
+/* input_sdl.c: a wheel the port reads itself (Port Hydro's cabinet board), as one more joystick,
+   which SDL sees as a wheel. Set before the game looks for joysticks. read: once a frame, the axes
+   as SDL's (-32768..32767) and the buttons. force: the arcade's DAC value (port_JoyWheel), 0 with
+   the ffb setting at pc or the window without the focus; ffb-gain, which is for weak wheels, isn't
+   applied. port_JoyOwnWheelOpen: it is the joystick the game has open. */
+#define PORT_OWN_WHEEL_AXES 8
+typedef struct PortOwnWheel {
+    const char *name;
+    int naxes, nbuttons;  /* up to PORT_OWN_WHEEL_AXES and 32 */
+    void (*read)(Sint16 *axes, Uint32 *buttons);
+    void (*force)(int dac);
+} PortOwnWheel;
+void port_JoySetOwnWheel(const PortOwnWheel *wheel);
+int port_JoyOwnWheelOpen(void);
 /* input_sdl.c: --background-input, several copies on one PC (the joystick read without the focus,
    the menus only the copy's own pad) */
 void port_InputSetBackground(int on);

@@ -180,6 +180,7 @@ int port_InputScriptKey(long frame, int vk, long len)
 static void port_PadFrame(void);
 static void port_PadScriptFrame(long frame);
 static void port_PadScriptAttach(void);
+static void port_OwnWheelFrame(void);
 
 void port_InputFrame(long frame)
 {
@@ -187,6 +188,7 @@ void port_InputFrame(long frame)
 
     port_KeyLogFrame(frame);
     port_PadScriptFrame(frame);
+    port_OwnWheelFrame();
     port_PadFrame();
     memset(s_vkScripted, 0, sizeof(s_vkScripted));
     for (i = 0; i < s_scriptCount; i++) {
@@ -430,6 +432,11 @@ static int s_wheelDac;     /* as asked for */
 static Uint32 s_wheelRun;  /* when the effect was last started, or failed to */
 static int s_wheelFailed;
 
+/* a wheel the port reads itself (port_JoySetOwnWheel): SDL's virtual joystick, so its slot, its
+   bindings and the rest are any joystick's */
+static const PortOwnWheel *s_own;
+static SDL_Joystick *s_ownJoy;
+
 static void port_WheelOpen(void);
 static void port_WheelClose(void);
 static void port_JoySendRumble(int force);
@@ -476,6 +483,51 @@ static void port_JoyAdd(int index)
     s_slotCount++;
 }
 
+void port_JoySetOwnWheel(const PortOwnWheel *wheel)
+{
+    s_own = wheel;
+}
+
+int port_JoyOwnWheelOpen(void)
+{
+    return s_ownJoy && s_joy == s_ownJoy;
+}
+
+static void port_OwnWheelAttach(void)
+{
+    SDL_VirtualJoystickDesc desc;
+    int index;
+
+    if (!s_own || s_ownJoy)
+        return;
+    SDL_zero(desc);
+    desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
+    desc.type = SDL_JOYSTICK_TYPE_WHEEL;
+    desc.naxes = (Uint16)s_own->naxes;
+    desc.nbuttons = (Uint16)s_own->nbuttons;
+    desc.name = s_own->name;
+    index = SDL_JoystickAttachVirtualEx(&desc);
+    if (index < 0 || (s_ownJoy = SDL_JoystickOpen(index)) == NULL)
+        SDL_Log("port: %s: no virtual joystick: %s", s_own->name, SDL_GetError());
+}
+
+/* once a frame: what the port has read, to SDL */
+static void port_OwnWheelFrame(void)
+{
+    Sint16 axes[PORT_OWN_WHEEL_AXES];
+    Uint32 buttons;
+    int i;
+
+    if (!s_ownJoy)
+        return;
+    s_own->read(axes, &buttons);
+    for (i = 0; i < s_own->naxes; i++)
+        SDL_JoystickSetVirtualAxis(s_ownJoy, i, axes[i]);
+    for (i = 0; i < s_own->nbuttons; i++)
+        SDL_JoystickSetVirtualButton(s_ownJoy, i, buttons >> i & 1);
+    SDL_JoystickUpdate();
+}
+
 void port_JoyDeviceEvent(const SDL_Event *e)
 {
     int i;
@@ -504,6 +556,7 @@ void __cdecl port_JoyInit(void)
     }
     s_ready = 1;
     port_PadScriptAttach();
+    port_OwnWheelAttach();
     for (i = 0; i < SDL_NumJoysticks(); i++)
         port_JoyAdd(i);
 }
@@ -515,6 +568,9 @@ void __cdecl port_JoyShutdown(void)
     port_JoyClose();
     for (i = 0; i < s_slotCount; i++)
         port_RawClose(i);
+    if (s_ownJoy)
+        SDL_JoystickClose(s_ownJoy);
+    s_ownJoy = NULL;
     if (SDL_WasInit(SDL_INIT_HAPTIC))
         SDL_QuitSubSystem(SDL_INIT_HAPTIC);
     if (s_ready)
@@ -708,6 +764,8 @@ void __cdecl port_JoyClose(void)
 {
     port_PedalsClose();
     port_WheelClose();
+    if (port_JoyOwnWheelOpen())
+        s_own->force(0);
     if (s_joy)
         SDL_JoystickRumble(s_joy, 0, 0, 0);
     if (s_pad)
@@ -1308,6 +1366,13 @@ static void port_WheelSend(void)
     Uint32 now = SDL_GetTicks();
     int level, restart;
 
+    if (port_JoyOwnWheelOpen()) {
+        level = s_ffbMode != PORT_FFB_PC && s_ffbFocus ? s_wheelDac : 0;
+        if (s_ffbMode == PORT_FFB_INVERTED)
+            level = level == -128 ? 127 : -level;
+        s_own->force(level);
+        return;
+    }
     if (!s_haptic)
         return;
     /* ffb-gain: a weak wheel (the original Driving Force) made stronger, held at full force */
@@ -1344,7 +1409,7 @@ static void port_WheelOpen(void)
 {
     SDL_Haptic *haptic;
 
-    if (!s_joy || s_haptic || s_ffbMode == PORT_FFB_PC)
+    if (!s_joy || s_haptic || s_ffbMode == PORT_FFB_PC || port_JoyOwnWheelOpen())
         return;
     if (s_pad && SDL_JoystickGetType(s_joy) != SDL_JOYSTICK_TYPE_WHEEL) {
         SDL_Log("port: arcade force feedback: a game controller, so it keeps the PC's rumble");
@@ -1419,6 +1484,8 @@ void port_JoySetFfb(int mode)
         port_WheelClose();
         SDL_JoystickUpdate();
         port_JoySendRumble(1);
+    } else {
+        port_WheelSend();  /* the port's own wheel: let go */
     }
 }
 
@@ -1442,7 +1509,7 @@ void __cdecl port_JoyWheel(int dac)
 
 int __cdecl port_JoyWheelOn(void)
 {
-    return s_haptic != NULL;
+    return s_haptic != NULL || (port_JoyOwnWheelOpen() && s_ffbMode != PORT_FFB_PC);
 }
 
 static int s_controller; /* controller: PORT_CONTROLLER_* */
