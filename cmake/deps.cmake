@@ -100,8 +100,8 @@ file(READ "${HTO_DIR}/raw/server/lobby.c" hto_lobby)
 set(HTO_LOBBY_CHANGES kick_command kick_handler ban_field ban_check drop_field drop_sweep drop_unknown
     direct_member direct_lobby direct_info direct_joined direct_create direct_push direct_command direct_handler)
 foreach(change ${HTO_LOBBY_CHANGES})
-    file(READ "${SCALEFX_ROOT}/cmake/hto/${change}.old" hto_old)
-    file(READ "${SCALEFX_ROOT}/cmake/hto/${change}.new" hto_new)
+    file(READ "${SLIM_PLATFORM_ROOT}/cmake/hto/${change}.old" hto_old)
+    file(READ "${SLIM_PLATFORM_ROOT}/cmake/hto/${change}.new" hto_new)
     string(REPLACE "\r" "" hto_old "${hto_old}")  # a checkout's line ends: the fetched file's are LF
     string(REPLACE "\r" "" hto_new "${hto_new}")
     string(FIND "${hto_lobby}" "${hto_old}" hto_at)
@@ -111,7 +111,7 @@ foreach(change ${HTO_LOBBY_CHANGES})
     endif()
     string(REPLACE "${hto_old}" "${hto_new}" hto_lobby "${hto_lobby}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-                 "${SCALEFX_ROOT}/cmake/hto/${change}.old" "${SCALEFX_ROOT}/cmake/hto/${change}.new")
+                 "${SLIM_PLATFORM_ROOT}/cmake/hto/${change}.old" "${SLIM_PLATFORM_ROOT}/cmake/hto/${change}.new")
 endforeach()
 file(READ "${HTO_DIR}/raw/common/htnet_proto.h" HTO_PROTO_H)
 

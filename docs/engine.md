@@ -13,7 +13,7 @@ own guide is `port_hydro/docs/port.md` and `port_offroad/docs/port_offroad.md`; 
 |---|---|---|
 | The decomp's `src/` | The game, compiled with `PORT` defined | The game's own: Hydro `__fastcall` by default (VC6's `/Gr`, `FASTCALL`), Offroad `__cdecl` |
 | `port_<game>/glue/` | Stand-ins for the decomp's replaced platform files | The game's |
-| `engine/` | Code shared by the games that reads their memory | The game's (compiled into each game) |
+| `open_scalefx/engine/` | Code Hydro and Offroad share that reads their memory | The game's (compiled into each game) |
 | `port_<game>/host/` | The game's own code that talks to SDL and the system: main, the window loop, the command line, its settings | Normal C |
 | `platform/` | The game-agnostic layer | Normal C |
 
@@ -60,7 +60,7 @@ server build (`scalefx_add_lobby`: a game name and protocol number of its own, s
 | Arcade data | `chd.c` | `port_chd.h` | The disk image, the file in it and its SHA-256; the platform copies the file out |
 | Crashes | `crash_win.c` | — | The host installs it; a crash prints the address, the function and line, the callers and the game's frame |
 
-## `engine/`
+## `engine/` (in `../open_scalefx`)
 
 Code that reads a game's memory and is shared, compiled into each game with its convention:
 

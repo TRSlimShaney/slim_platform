@@ -6,8 +6,8 @@ The platform the ports share: Port Hydro (`../port_hydro`, Hydro Thunder PC 2000
 - The layers and their interfaces: `docs/engine.md`.
 - `platform/`: the game-agnostic layer (OpenGL renderer, audio output, SDL input, UDP link, lobbies, replay files, texture cache). Compiled with the normal C conventions. It calls game code only through functions declared with an explicit convention (`__fastcall` for Hydro).
 - `platform/include/`: the interfaces between `platform/` and each game. Every function in them carries its convention. A header that no `platform/*.c` uses belongs in the port's `include/`.
-- `engine/`: code Hydro and Offroad share that reads their memory (enhanced audio's room measure, `room.c`), compiled into each game with its convention, as its glue is; each game gives it its data through a struct of its own fields and callbacks.
-- `cmake/deps.cmake`: third-party libraries, pinned by hash. `cmake/scalefx.cmake`: `scalefx_add_game`. A port sets `SCALEFX_ROOT` to this folder and includes both.
+- Code that reads a game's memory doesn't belong here: what Hydro and Offroad share of it is `../open_scalefx`'s `engine/`, which they pass to `scalefx_add_game` as `ENGINE_SOURCES`.
+- `cmake/deps.cmake`: third-party libraries, pinned by hash. `cmake/scalefx.cmake`: `scalefx_add_game`. A port sets `SLIM_PLATFORM_ROOT` to this folder and includes both.
 - Each port has a `scalefx_game.h`: what `platform/` needs to know of the game, as macros (`docs/engine.md`).
 
 ## Tools (`tools/`)
