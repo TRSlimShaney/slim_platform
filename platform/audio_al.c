@@ -127,6 +127,7 @@
     X(LPALGENBUFFERS, alGenBuffers) \
     X(LPALDELETEBUFFERS, alDeleteBuffers) \
     X(LPALBUFFERDATA, alBufferData) \
+    X(LPALBUFFERIV, alBufferiv) \
     X(LPALSOURCEI, alSourcei) \
     X(LPALSOURCEF, alSourcef) \
     X(LPALLISTENERF, alListenerf) \
@@ -493,19 +494,20 @@ static ALuint al_sampleBuffer(const PortSample *s, int channels)
     float *wide = NULL;
     short *pcm = NULL;
     int c, isFloat = 0, size;
+    int whole = s->loop && !s->loopFrom;  /* its ends meet */
     ALenum format;
     ALuint buf = 0;
 
     if (s->up > 1) {
         double pos = 0.0;
-        int wrapped = s->loop;  /* a loop's first frame follows its last */
+        int wrapped = whole;  /* a loop's first frame follows its last */
 
         wide = (float *)calloc(frames, channels * sizeof(float));
         if (!wide)
             return 0;
-        port_ResampleSample(s->pcm, s->frames, s->loop, &wrapped, &pos, 1.0 / s->up, wide, (int)frames);
+        port_ResampleSample(s->pcm, s->frames, whole, &wrapped, &pos, 1.0 / s->up, wide, (int)frames);
         if (s->harm)
-            port_HarmonicsSample(wide, frames, s->loop, s->rate, (double)s->rate * s->up, s->harm);
+            port_HarmonicsSample(wide, frames, whole, s->rate, (double)s->rate * s->up, s->harm);
         for (n = 0; n < frames && !isFloat; n++)
             isFloat = fabsf(wide[n]) > 1.0f;
     }
@@ -539,6 +541,10 @@ static ALuint al_sampleBuffer(const PortSample *s, int channels)
         if (al.alGetError() != AL_NO_ERROR) {
             al.alDeleteBuffers(1, &buf);
             buf = 0;
+        } else if (s->loopFrom && al.alIsExtensionPresent("AL_SOFT_loop_points")) {
+            ALint points[2] = { (ALint)(s->loopFrom * (unsigned int)s->up), (ALint)frames };
+
+            al.alBufferiv(buf, AL_LOOP_POINTS_SOFT, points);
         }
     } else {
         buf = 0;

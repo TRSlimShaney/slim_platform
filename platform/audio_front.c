@@ -508,6 +508,18 @@ PortSample *__cdecl port_SndLoadSample(const void *data, unsigned int bytes, int
     return s;
 }
 
+void __cdecl port_SndLoopFrom(PortSample *s, unsigned int frame)
+{
+    if (!s || frame >= s->frames || frame == s->loopFrom)
+        return;
+    /* the backend's copy is made for the loop: made again */
+    if (port_audioBackend)
+        port_audioBackend->sampleFree(s);
+    s->loopFrom = frame;
+    if (port_audioBackend && !port_audioBackend->sampleLoad(s))
+        s->handle = 0;
+}
+
 void __cdecl port_SndFreeSample(PortSample *s)
 {
     PortVoice *v, *next;

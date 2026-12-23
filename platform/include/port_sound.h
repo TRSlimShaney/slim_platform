@@ -23,6 +23,9 @@ void *__cdecl port_SndDirectSound(void);
 /* A sample from the game's PCM: mono, 8-bit unsigned or 16-bit signed, at rate Hz; loop if it is
    played looping, as resampling it needs to know what follows its last frame. */
 PortSample *__cdecl port_SndLoadSample(const void *data, unsigned int bytes, int bits, int rate, int loop);
+/* A looping play of s goes back to `frame` at its end, not to its start: what is before it is heard once.
+   Before any play of it. 0: the whole of it loops, as loaded. */
+void __cdecl port_SndLoopFrom(PortSample *s, unsigned int frame);
 /* Stops whatever still plays it, then frees it. */
 void __cdecl port_SndFreeSample(PortSample *s);
 

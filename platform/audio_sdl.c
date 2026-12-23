@@ -331,10 +331,23 @@ static void mix_voice(PortVoice *v, float *out, int count)
 
     while (count > 0) {
         int chunk = count < MIX_CHUNK ? count : MIX_CHUNK;
-        int got = s->hq ? port_ResampleSampleF(s->hq, frames, v->loop, &v->wrapped, &v->pos, step, x, chunk)
+        int toEnd = 0, got;
+
+        if (v->loop && s->loopFrom) {  /* up to its end, then on from its loop's start */
+            double left = ceil((frames - v->pos) / step);
+
+            toEnd = left <= chunk;
+            if (toEnd)
+                chunk = left < 1.0 ? 1 : (int)left;
+        }
+        got = s->hq ? port_ResampleSampleF(s->hq, frames, v->loop, &v->wrapped, &v->pos, step, x, chunk)
                         : port_ResampleSample(s->pcm, frames, v->loop, &v->wrapped, &v->pos, step, x, chunk);
         int n;
 
+        if (toEnd && got == chunk) {
+            v->pos += (double)s->loopFrom * (s->hq ? s->up : 1);
+            v->wrapped = 0;
+        }
         for (n = 0; n < got; n++) {
             out[2 * n] += x[n] * gain;
             out[2 * n + 1] += x[n] * gain;
@@ -396,11 +409,12 @@ static int mix_sampleLoad(PortSample *s)
 
         if (hq) {
             double pos = 0.0;
-            int wrapped = s->loop;  /* a loop's first frame follows its last */
+            int whole = s->loop && !s->loopFrom;
+            int wrapped = whole;  /* a loop's first frame follows its last */
 
             port_ResampleInit();
-            port_ResampleSample(s->pcm, s->frames, s->loop, &wrapped, &pos, 1.0 / up, hq, (int)frames);
-            port_HarmonicsSample(hq, frames, s->loop, s->rate, (double)s->rate * up, port_audioHarmonics);
+            port_ResampleSample(s->pcm, s->frames, whole, &wrapped, &pos, 1.0 / up, hq, (int)frames);
+            port_HarmonicsSample(hq, frames, whole, s->rate, (double)s->rate * up, port_audioHarmonics);
             s->up = up;
             s->harm = port_audioHarmonics;
             s->hq = hq;

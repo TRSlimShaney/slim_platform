@@ -60,6 +60,7 @@ struct PortSample {
     unsigned int frames;
     int rate;
     int loop;                        /* played looping: its ends are each other's neighbours */
+    unsigned int loopFrom;           /* the frame a loop goes back to (port_SndLoopFrom) */
     int up;                          /* the backend's: frames it holds per frame of pcm (audio_al.c 1, 2
                                         or, with --harmonics, port_HarmonicsUp; audio_sdl.c hq's) */
     int harm;                        /* the --harmonics level its copies were made with (0 none) */
