@@ -38,28 +38,22 @@ unsigned int __cdecl port_MemDiff(const PortMemSnap *snap,
 void __cdecl port_MemAddWatched(void *base, unsigned int size);  /* port_MemAddRange's, watched */
 void __cdecl port_MemTrackStart(void);
 void __cdecl port_MemTrackStop(void);
-unsigned int __cdecl port_MemTrackPages(void);
-/* 1: from the next Start on the sections stay read-only between a Stop and the next Start too, which makes
-   both cheap (Offroad's fps setting: one of each a frame); 0: writable again, for code that writes them some
-   other way (a load, a menu). Not between a Start and its Stop. */
-void __cdecl port_MemTrackKeep(int on);
 /* a page of a section written while tracking, which a fault handler of the caller's let through (it would
    have been caught otherwise) */
 void __cdecl port_MemTrackNote(void *page);
-/* before a system call writes into buf (a file read): while tracking (or kept), its pages written first from user mode
-   (each one's first byte, the same), so they are noted and writable (the call would fail on a read-only one) */
-void __cdecl port_MemTouch(void *buf, unsigned int size);  /* the pages written in the last Start..Stop */
-/* the pages written in the last Start..Stop copied into the snapshot, or back from it */
+/* before a system call writes into buf (a file read): while tracking (or following), its pages written first
+   from user mode (each one's first byte, the same), so they are noted and writable (the call would fail on a read-only one) */
+void __cdecl port_MemTouch(void *buf, unsigned int size);
+/* the pages written in the last Start..Stop copied into the snapshot */
 void __cdecl port_MemSaveTracked(PortMemSnap *snap);
-void __cdecl port_MemRestoreTracked(const PortMemSnap *snap);
 
 /* Snapshots followed: kept so that saving into one, or putting it back, copies only the pages written since it and
-   the memory were last the same. For more than one, each saved and put back at its own times (Hydro's fps setting:
-   the memory as a step's draw starts, after the step, and the step before's), and a Start..Stop above may be open
-   meanwhile (its rollback's). port_MemFollow: from now on this one is (up to 4; 0 if it can't be), after every region
+   the memory were last the same. The fps settings': Offroad's has one, the memory after a step; Hydro's three, as a
+   step's draw starts, after the step, and the step before's, each saved and put back at its own times. A Start..Stop
+   above may be open meanwhile (a rollback's). port_MemFollow: from now on this one is (up to 4; 0 if it can't be), after every region
    is named. port_MemFollowOn: 0 nothing is tracked (a save copies everything, a restore what differs), 1 the watched
-   heaps are, 2 the sections too (read-only, as port_MemTrackKeep's: not over code that has the system write into
-   them, but for port_MemTouch). */
+   heaps are, 2 the sections too (read-only between the calls: not over code that has the system write into them,
+   but for port_MemTouch). Not between a Start and its Stop. */
 int __cdecl port_MemFollow(PortMemSnap *snap);
 void __cdecl port_MemFollowOn(int how);
 void __cdecl port_MemFollowSave(PortMemSnap *snap);

@@ -82,7 +82,6 @@ typedef struct PortGpuState {
 /* 1 if the backend came up, drawing a width x height frame in the game's window. */
 int __cdecl port_GpuInit(int width, int height);
 void __cdecl port_GpuShutdown(void);
-const char *__cdecl port_GpuName(void);
 
 /* colour 0xRRGGBB, or -1 to keep it; depth to the far plane if depth. */
 void __cdecl port_GpuClear(unsigned int colour, int depth);

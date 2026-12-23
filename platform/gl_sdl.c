@@ -1236,11 +1236,6 @@ void __cdecl port_GpuShutdown(void)
     s_scratch = NULL;
 }
 
-const char *__cdecl port_GpuName(void)
-{
-    return s_name;
-}
-
 void __cdecl port_GpuSkip(int on)
 {
     s_skip = on;

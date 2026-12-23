@@ -1,7 +1,7 @@
 /* gamemem.c - the game's memory (port_gamemem.h): its regions saved, put back and hashed.
  *
  * Both games' rollback keeps its undo log here (Hydro's rollback_port.c, Offroad's rollback_sdl.c), and
- * their fps settings' saves (Hydro's frame_port.c by snapshots followed, below). Normal C conventions.
+ * their fps settings' saves, as snapshots followed (below). Normal C conventions.
  *
  * Saving or comparing all of it costs milliseconds (Offroad's is 64 MB): the write tracking finds
  * the pages a step or a frame wrote, and only those are copied.
@@ -93,9 +93,9 @@ static volatile LONG s_pageCount;
 static volatile int s_tracking;
 static PVOID s_handler;
 
-/* port_MemTrackKeep: the sections stay read-only between one Start..Stop and the next, and only the pages
+/* keep_Set (snapshots followed, below): the sections stay read-only between one Start..Stop and the next, and only the pages
    written since are made read-only again, rather than all of a game's 40 MB each time (1.5 ms a frame of
-   Offroad's fps setting). A page written in many in a row stays writable and counts as written every time:
+   Offroad's frames between steps). A page written in many in a row stays writable and counts as written every time:
    copying it costs far less than the fault that would find it out. */
 #define HOT_STREAK 12          /* written in this many in a row: hot */
 #define HOT_RELEARN 1024       /* after this many, found out again */
@@ -186,7 +186,7 @@ static void sections_Protect(DWORD how)
     }
 }
 
-void __cdecl port_MemTrackKeep(int on)
+static void keep_Set(int on)
 {
     s_keep = on;
     if (!on && s_kept) {
@@ -195,7 +195,7 @@ void __cdecl port_MemTrackKeep(int on)
     }
 }
 
-/* the lists port_MemTrackKeep needs, empty; 0 if there is no memory for them */
+/* the lists keep_Set's needs, empty; 0 if there is no memory for them */
 static int kept_Room(void)
 {
     int i;
@@ -295,8 +295,8 @@ static void track_Open(int protect)
     sections_Protect(PAGE_READONLY);
 }
 
-/* the watched regions' written pages added to s_pages; reset: from here on only those written after */
-static void watched_Take(int reset)
+/* the watched regions' pages written since track_Open added to s_pages */
+static void watched_Take(void)
 {
     ULONG_PTR n;
     ULONG gran;
@@ -306,7 +306,7 @@ static void watched_Take(int reset)
         if (!s_regions[i].watched || s_pageCount >= (LONG)MAX_PAGES)
             continue;
         n = MAX_PAGES - s_pageCount;
-        if (GetWriteWatch(reset ? WRITE_WATCH_FLAG_RESET : 0, s_regions[i].base, s_regions[i].size, (PVOID *)(s_pages + s_pageCount), &n, &gran) == 0)
+        if (GetWriteWatch(0, s_regions[i].base, s_regions[i].size, (PVOID *)(s_pages + s_pageCount), &n, &gran) == 0)
             s_pageCount += (LONG)n;
     }
 }
@@ -316,7 +316,7 @@ static void track_Close(void)
     if (s_tracking && !s_kept)
         sections_Protect(PAGE_READWRITE);
     s_tracking = 0;
-    watched_Take(0);
+    watched_Take();
 }
 
 void __cdecl port_MemTrackStart(void)
@@ -340,11 +340,6 @@ void __cdecl port_MemTrackStop(void)
     track_Close();
     s_list = s_pages;
     s_listCount = (unsigned int)s_pageCount;
-}
-
-unsigned int __cdecl port_MemTrackPages(void)
-{
-    return s_listCount;
 }
 
 /* a written page's place in a snapshot, and how much of it is the region's */
@@ -371,15 +366,6 @@ void __cdecl port_MemSaveTracked(PortMemSnap *snap)
     for (i = 0; i < s_listCount; i++)
         if (page_At(s_list[i], &off, &size))
             memcpy(snap->data + off, s_list[i], size);
-}
-
-void __cdecl port_MemRestoreTracked(const PortMemSnap *snap)
-{
-    unsigned int i, off, size;
-
-    for (i = 0; i < s_listCount; i++)
-        if (page_At(s_list[i], &off, &size))
-            memcpy(s_list[i], snap->data + off, size);
 }
 
 /* --- the undo log */
@@ -582,7 +568,7 @@ static void follow_Close(void)
 
     if (!s_pages)
         return;
-    watched_Take(0);
+    watched_Take();
     follow_Give();
     n = s_pageCount;
     if (s_userOn && s_userCount + n <= MAX_PAGES) {
@@ -615,7 +601,7 @@ void __cdecl port_MemFollowOn(int how)
     if (s_follow)
         follow_Close();
     s_follow = how;
-    port_MemTrackKeep(how == 2);
+    keep_Set(how == 2);
     if (how)
         follow_Open();
     else
@@ -675,7 +661,7 @@ void __cdecl port_MemFollowSave(PortMemSnap *snap)
 void __cdecl port_MemFollowRestore(PortMemSnap *snap)
 {
     if (s_follow && s_pages) {
-        watched_Take(1);
+        watched_Take();  /* not reset, which costs more than finding them again */
         follow_Give();
     }
     follow_Copy(snap, 1);

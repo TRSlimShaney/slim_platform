@@ -516,18 +516,6 @@ int __cdecl port_ReplayPack(int slot, void *mem, unsigned int bytes)
     return 1;
 }
 
-int __cdecl port_ReplayPacked(int slot)
-{
-    int ok;
-
-    if (slot < 0 || slot >= RP_PACK_SLOTS || s_packThread == NULL)
-        return 0;
-    EnterCriticalSection(&s_packLock);
-    ok = s_pack[slot].state == 2;
-    LeaveCriticalSection(&s_packLock);
-    return ok;
-}
-
 /* waits for it to be packed if it is still waiting */
 void *__cdecl port_ReplayUnpack(int slot)
 {

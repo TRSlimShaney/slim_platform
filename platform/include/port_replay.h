@@ -114,7 +114,6 @@ const char *__cdecl port_ReplayFileLast(void);  /* the last race's file, "" none
 /* a replay's snapshots: packed on a thread of its own, unpacked when wanted */
 void __cdecl port_ReplayPackClear(void);
 int __cdecl port_ReplayPack(int slot, void *mem, unsigned int bytes);  /* takes mem; 0 not taken */
-int __cdecl port_ReplayPacked(int slot);  /* 1 ready */
 void *__cdecl port_ReplayUnpack(int slot);  /* malloc'd, NULL none */
 extern int g_portReplayKeep;  /* the replays setting: recent races kept (0 none; each track's
                                 RP_BEST fastest are kept besides, whatever it is) */
