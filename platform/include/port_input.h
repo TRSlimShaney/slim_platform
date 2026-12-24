@@ -69,6 +69,7 @@ void __cdecl port_WheelForce(float force);
 void __cdecl port_JoyWheel(int dac);
 int __cdecl port_JoyWheelOn(void);              /* 1 while that plays on the open joystick */
 int __cdecl port_JoyIsWheel(void);              /* 1 if it is steered as a wheel (controller) */
+int __cdecl port_JoySlotIsWheel(int slot);      /* the same of any slot: 1, 0, or -1: the setting says a gamepad */
 
 /* The track and boat screens' pits (wpr_select.c, dinput_port.c). On a wheel (port_JoyIsWheel)
    they are chosen by its position: port_SelectWheel, once a select tick, gives the place

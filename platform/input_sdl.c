@@ -1539,3 +1539,16 @@ int __cdecl port_JoyIsWheel(void)
         return 1;
     return SDL_JoystickGetType(s_joy) == SDL_JOYSTICK_TYPE_WHEEL;
 }
+
+int __cdecl port_JoySlotIsWheel(int slot)
+{
+    int index = port_JoyDeviceIndex(slot);
+
+    if (index < 0)
+        return 0;
+    if (s_controller == PORT_CONTROLLER_GAMEPAD)
+        return -1;
+    if (s_controller == PORT_CONTROLLER_WHEEL || (s_haptic && slot == s_open))
+        return 1;
+    return SDL_JoystickGetDeviceType(index) == SDL_JOYSTICK_TYPE_WHEEL;
+}
