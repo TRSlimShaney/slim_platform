@@ -76,6 +76,7 @@ typedef struct PortGpuState {
     int sphere;        /* 1, a mesh's: the colour is texture2's (0: white) where the normal points, as a
                           picture of all round (u, v = half the view's normal + a half), x the lit colour
                           x texture's alpha: a pass added over the mesh (port_offroad's truck_port.c) */
+    float water;       /* above 0, a mesh's: water, the last port_GpuMirror's picture under it by this much (0-1) */
 } PortGpuState;
 
 #define PORT_CULL_NONE 0
@@ -180,6 +181,16 @@ typedef struct PortGpuMeshState {
 /* count vertices of mesh from first, as a triangle list or (strip) a strip, with the last
    port_GpuSetState's texture, blend, tests and fog. */
 void __cdecl port_GpuDrawMesh(int mesh, int strip, int first, int count, const PortGpuMeshState *m);
+
+/* Reflections in level water, as Hydro Thunder's. While kept (on), the frame's meshes are remembered as they are
+   drawn, until it is presented or its depth cleared. port_GpuMirror draws them again mirrored in the plane (a, b, c, d:
+   ax + by + cz + d = 0 in the world, a, b, c of length 1), what is above it only, each vertex moved on the screen as
+   the game's reflection warp did at steps (its frame count), into a picture of its own, and of it only what the water's
+   mesh, to be drawn next with m, covers: 1 if there is one, for the state's water; 0 when the mesh is off the screen, or
+   was hidden when last drawn. Meshes that don't write their depth (a sky, shadows) and screen triangles (smoke, glows)
+   aren't in it. */
+void __cdecl port_GpuMirrorKeep(int on);
+int __cdecl port_GpuMirror(const float plane[4], int mesh, const PortGpuMeshState *m, float steps);
 
 /* Show the frame in the window. */
 void __cdecl port_GpuPresent(void);

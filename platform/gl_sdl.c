@@ -129,6 +129,12 @@
     X(void, SamplerParameterf, (GLuint s, GLenum p, GLfloat v)) \
     X(void, SamplerParameterfv, (GLuint s, GLenum p, const GLfloat *v)) \
     X(void, GetFloatv, (GLenum p, GLfloat *v)) \
+    X(void, GenQueries, (GLsizei n, GLuint *q)) \
+    X(void, DeleteQueries, (GLsizei n, const GLuint *q)) \
+    X(void, BeginQuery, (GLenum target, GLuint q)) \
+    X(void, EndQuery, (GLenum target)) \
+    X(void, GetQueryObjectuiv, (GLuint q, GLenum p, GLuint *v)) \
+    X(void, Scissor, (GLint x, GLint y, GLsizei w, GLsizei h)) \
     X(GLsync, FenceSync, (GLenum cond, GLbitfield flags)) \
     X(GLenum, ClientWaitSync, (GLsync sync, GLbitfield flags, GLuint64 timeout)) \
     X(void, DeleteSync, (GLsync sync)) \
@@ -165,7 +171,7 @@ static GLuint s_prog, s_blitProg;
    the meshes' (s_meshProg). */
 typedef struct FsUniforms {
     GLint hasTex, modulate, fog, fogColour, fogStart, fogEnd, fogTable, alphaTest, alphaFunc, alphaRef,
-        mix, twin, sphere, depthMul, alphaVertex, colourAdd, constant, zBuffer;
+        mix, twin, sphere, water, depthMul, alphaVertex, colourAdd, constant, zBuffer;
     unsigned char fogTableSent[64];  /* fog 2's densities (port_gpu.h), as last sent */
     int fogTableValid;
 } FsUniforms;
@@ -175,8 +181,12 @@ static GLint u_scale, u_offset;
    vertex count, by handle - 1 */
 static GLuint s_meshProg, s_meshVao;
 static GLint u_meshScale, u_meshOffset, u_meshHalf, u_meshWorldView, u_meshNormal, u_meshProj, u_meshAmbient,
-    u_meshLights, u_meshWeights, u_meshLightPos, u_meshLightColour, u_meshLightRange, u_meshLightAtt;
+    u_meshClip, u_meshWarp, u_meshWarpAngle, u_meshLights, u_meshWeights, u_meshLightPos, u_meshLightColour, u_meshLightRange, u_meshLightAtt;
 static GLuint *s_meshBuf;
+static unsigned int s_meshUpdates;  /* port_GpuMeshUpdate's calls; and each mesh's last (port_GpuMirror) */
+static unsigned int *s_meshUpdated;
+static float (*s_meshBox)[6];       /* each mesh's least and greatest x, y, z */
+static void mesh_Box(int i, const PortGpuMeshVertex *v, int count);
 static int s_meshCap;
 static GLuint s_samplers[6];  /* wrap * 2 + filter (wrap 2: transparent border) */
 /* The port's own: mipmaps and anisotropic filtering for the bilinear samplers (the mipmaps and
@@ -257,7 +267,7 @@ static const char *s_vs =
     "out vec3 v_specular;\n"
     "out vec2 v_uv;\n"
     "out vec2 v_uv2;\n"
-    "out float v_depth;                       /* eye depth, for table fog */\n"
+    "out float v_depth;                /* eye depth, for table fog */\n"
     "void main() {\n"
     "    float w = 1.0 / a_pos.w;\n"
     "    vec2 ndc = vec2(a_pos.x * u_scale.x - 1.0 + u_offset.x, 1.0 - a_pos.y * u_scale.y - u_offset.y);\n"
@@ -276,6 +286,7 @@ static const char *s_fs =
     "in vec2 v_uv;\n"
     "in vec2 v_uv2;\n"
     "in float v_depth;\n"
+    "uniform vec4 u_water;                    /* port_gpu.h's: how much, 0, 1 / the target's size */\n"
     "uniform sampler2D u_tex, u_tex2;\n"
     "uniform int u_hasTex, u_modulate, u_fog, u_alphaTest, u_alphaFunc, u_twin;\n"
     "uniform float u_alphaRef, u_fogStart, u_fogEnd, u_mix;\n"
@@ -313,6 +324,13 @@ static const char *s_fs =
     "        c.rgb = min(t.rgb + u_constant, 1.0);\n"
     "    if (u_alphaVertex != 0)\n"
     "        c.a = v_colour.a;\n"
+    "    if (u_water.x > 0.0) {                /* the mirrored picture under it, where there is any */\n"
+    "        vec4 under = texture(u_tex2, gl_FragCoord.xy * u_water.zw) * ((1.0 - c.a) * u_water.x);\n"
+    "        float a = c.a + under.a;\n"
+    "        c = vec4((c.rgb * c.a + under.rgb) / max(a, 0.001), a);\n"
+    "    } else if (u_water.x < 0.0) {\n"
+    "        c.a = 1.0;                       /* in that picture, a solid mesh's: something is there */\n"
+    "    }\n"
     "    c.rgb = min(c.rgb + v_specular, 1.0);   /* Direct3D's specular add, before the fog */\n"
     "    if (u_alphaTest != 0 && !cmp(u_alphaFunc, floor(c.a * 255.0 + 0.5), u_alphaRef))\n"
     "        discard;\n"
@@ -367,7 +385,11 @@ static const char *s_meshVs =
     "out vec2 v_uv;\n"
     "out vec2 v_uv2;\n"
     "out float v_depth;\n"
+    "uniform vec4 u_clip;                     /* port_GpuMirror's plane, about the mesh */\n"
+    "uniform vec4 u_warp;                     /* and its warp: the eye's height over it (0 none), the phase, a pixel */\n"
+    "uniform vec4 u_warpAngle;\n"
     "void main() {\n"
+    "    gl_ClipDistance[0] = dot(vec4(a_pos, 1.0), u_clip);\n"
     "    vec4 p = u_worldView * vec4(a_pos, 1.0);\n"
     "    vec4 c = u_proj * p;\n"
     "    /* Direct3D's viewport: NDC -1..1 on the frame's 0..640 (times w here); then the frame goes\n"
@@ -375,6 +397,13 @@ static const char *s_meshVs =
     "    vec2 g = vec2((c.x + c.w) * u_half.x, (c.w - c.y) * u_half.y);\n"
     "    gl_Position = vec4(g.x * u_scale.x - c.w + u_offset.x * c.w, c.w - g.y * u_scale.y - u_offset.y * c.w,\n"
     "                       2.0 * c.z - c.w, c.w);\n"
+    "    if (u_warp.x > 0.0 && gl_ClipDistance[0] >= 1.0) {\n"
+    "        /* mesh3d_ReflectWarp: a circle of up to 6 of the game's pixels, less the farther off its place on the\n"
+    "           water is, the vertex's place in the world and the time picking the angle */\n"
+    "        vec2 q = p.xz * (u_warp.x / (u_warp.x + gl_ClipDistance[0]));\n"
+    "        float turn = 6.2831853 * fract(dot(vec4(a_pos, 1.0), u_warpAngle) + u_warp.y);\n"
+    "        gl_Position.xy += vec2(sin(turn), -cos(turn)) * u_warp.zw * (min(300000.0 / (dot(q, q) * 6.0 + 50000.0), 6.0) * c.w);\n"
+    "    }\n"
     "    vec3 n = u_normal * a_normal;\n"
     "    vec3 lit = vec3(0.0);\n"
     "    for (int i = 0; i < u_lights; i++) {\n"
@@ -740,10 +769,36 @@ static void gl_smaaRun(void)
         gl.BindSampler(i, 0);
 }
 
+/* port_GpuMirror: the picture, the target's size; the meshes kept for it */
+static GLuint s_mirFbo, s_mirColour, s_mirDepth;
+static int s_mirW, s_mirH;
+static int s_mirKeep, s_mirroring;
+static int s_mirMade;            /* this frame's picture is of s_mirPlane */
+static float s_mirPlane[4];
+static float s_mirRect[4];       /* and of this part of the frame: left, bottom, right, top, in the game's NDC */
+typedef struct MirrorDraw {
+    int mesh, strip, first, count;
+    unsigned int updated;   /* the mesh's then: one given other vertices since isn't drawn */
+    PortGpuState state;
+    PortGpuMeshState m;
+} MirrorDraw;
+static MirrorDraw *s_mirDraw;
+static int s_mirCount, s_mirCap;
+static float s_mirEye, s_mirPhase;  /* the warp's: the eye's height over the plane, the time in turns */
+/* Whether the water was seen when last drawn, by a query around its draw: hidden behind a hill it needs no picture.
+   By mesh, a few of them. */
+typedef struct WaterSeen {
+    int mesh;
+    GLuint query;
+    int asked, hidden;
+} WaterSeen;
+static WaterSeen s_seen[16];
+static WaterSeen *s_seenNow;     /* the one the next draw is asked of */
+
 static void gl_bindTarget(void)
 {
-    gl.BindFramebuffer(GL_FRAMEBUFFER, s_fbo);
-    gl.Viewport(0, 0, s_tw, s_th);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, s_mirroring ? s_mirFbo : s_fbo);
+    gl.Viewport(0, 0, s_mirroring ? s_mirW : s_tw, s_mirroring ? s_mirH : s_th);
 }
 
 /* --resolution: "WxH" (the 4:3 frame fitted into it), "Nx" (N times 640x480; N may have a
@@ -1012,6 +1067,7 @@ static void gl_fsLocate(GLuint prog, FsUniforms *u)
     u->mix = gl.GetUniformLocation(prog, "u_mix");
     u->twin = gl.GetUniformLocation(prog, "u_twin");
     u->sphere = gl.GetUniformLocation(prog, "u_sphere");
+    u->water = gl.GetUniformLocation(prog, "u_water");
     u->depthMul = gl.GetUniformLocation(prog, "u_depthMul");
     u->alphaVertex = gl.GetUniformLocation(prog, "u_alphaVertex");
     u->colourAdd = gl.GetUniformLocation(prog, "u_colourAdd");
@@ -1045,6 +1101,9 @@ static int gl_createObjects(void)
     u_meshProj = gl.GetUniformLocation(s_meshProg, "u_proj");
     u_meshAmbient = gl.GetUniformLocation(s_meshProg, "u_ambient");
     u_meshLights = gl.GetUniformLocation(s_meshProg, "u_lights");
+    u_meshClip = gl.GetUniformLocation(s_meshProg, "u_clip");
+    u_meshWarp = gl.GetUniformLocation(s_meshProg, "u_warp");
+    u_meshWarpAngle = gl.GetUniformLocation(s_meshProg, "u_warpAngle");
     u_meshWeights = gl.GetUniformLocation(s_meshProg, "u_weights");
     u_meshLightPos = gl.GetUniformLocation(s_meshProg, "u_lightPos");
     u_meshLightColour = gl.GetUniformLocation(s_meshProg, "u_lightColour");
@@ -1223,6 +1282,13 @@ void __cdecl port_GpuShutdown(void)
             gl.DeleteVertexArrays(1, &s_blitVao);
             gl.DeleteProgram(s_meshProg);
             gl.DeleteVertexArrays(1, &s_meshVao);
+            gl.DeleteFramebuffers(1, &s_mirFbo);
+            gl.DeleteTextures(1, &s_mirColour);
+            gl.DeleteRenderbuffers(1, &s_mirDepth);
+            for (i = 0; i < 16; i++) {
+                if (s_seen[i].query)
+                    gl.DeleteQueries(1, &s_seen[i].query);
+            }
             for (i = 0; i < s_meshCap; i++) {
                 if (s_meshBuf[i])
                     gl.DeleteBuffers(1, &s_meshBuf[i]);
@@ -1237,7 +1303,17 @@ void __cdecl port_GpuShutdown(void)
     s_tw = s_th = 0;
     free(s_meshBuf);
     s_meshBuf = NULL;
+    free(s_meshUpdated);
+    s_meshUpdated = NULL;
+    free(s_meshBox);
+    s_meshBox = NULL;
     s_meshCap = 0;
+    free(s_mirDraw);
+    s_mirDraw = NULL;
+    s_mirCount = s_mirCap = s_mirMade = 0;
+    s_mirFbo = s_mirColour = s_mirDepth = 0;
+    memset(s_seen, 0, sizeof(s_seen));
+    s_seenNow = NULL;
     s_prog = s_meshProg = 0;
     free(s_scratch);
     s_scratch = NULL;
@@ -1261,6 +1337,7 @@ void __cdecl port_GpuClear(unsigned int colour, int depth)
         mask |= GL_COLOR_BUFFER_BIT;
     }
     if (depth) {
+        s_mirCount = s_mirMade = 0;
         gl.DepthMask(GL_TRUE);  /* the depth mask also gates clears */
         mask |= GL_DEPTH_BUFFER_BIT;
     }
@@ -1359,6 +1436,15 @@ static void gl_applyState(FsUniforms *u, const PortGpuState *s, int zBuffer)
         gl.ActiveTexture(GL_TEXTURE0);
     }
     gl.Uniform1i(u->sphere, s->sphere);
+    if (s->water > 0.0f && s_mirMade && !s_mirroring) {
+        gl.ActiveTexture(GL_TEXTURE1);
+        gl.BindTexture(GL_TEXTURE_2D, s_mirColour);
+        gl.BindSampler(1, 0);  /* the picture's own: clamped, bilinear */
+        gl.ActiveTexture(GL_TEXTURE0);
+        gl.Uniform4f(u->water, s->water, 0.0f, 1.0f / s_tw, 1.0f / s_th);
+    } else {
+        gl.Uniform4f(u->water, s_mirroring && s->opaque ? -1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+    }
     gl.Uniform1i(u->modulate, s->modulate);
     gl.Uniform1i(u->fog, s->fog);
     gl.Uniform3f(u->fogColour, ((s->fogColour >> 16) & 0xFF) / 255.0f,
@@ -1411,9 +1497,30 @@ static void gl_applyState(FsUniforms *u, const PortGpuState *s, int zBuffer)
 
 /* --- meshes */
 
+static void mirror_Keep(int mesh, int strip, int first, int count, const PortGpuMeshState *m);
+
 static GLuint *gl_mesh(int mesh)
 {
     return mesh > 0 && mesh <= s_meshCap && s_meshBuf[mesh - 1] ? &s_meshBuf[mesh - 1] : NULL;
+}
+
+static void mesh_Box(int i, const PortGpuMeshVertex *v, int count)
+{
+    float *b = s_meshBox[i];
+    int k;
+
+    memset(b, 0, sizeof(s_meshBox[i]));
+    for (k = 0; k < count; k++) {
+        const float *p = &v[k].x;
+        int j;
+
+        for (j = 0; j < 3; j++) {
+            if (k == 0 || p[j] < b[j])
+                b[j] = p[j];
+            if (k == 0 || p[j] > b[j + 3])
+                b[j + 3] = p[j];
+        }
+    }
 }
 
 int __cdecl port_GpuMeshCreate(const PortGpuMeshVertex *v, int count)
@@ -1427,13 +1534,25 @@ int __cdecl port_GpuMeshCreate(const PortGpuMeshVertex *v, int count)
     if (i == s_meshCap) {
         int cap = s_meshCap ? s_meshCap * 2 : 1024;
         GLuint *grown = realloc(s_meshBuf, cap * sizeof(*grown));
+        unsigned int *updated;
+        float (*box)[6];
 
         if (!grown)
             return 0;
         memset(grown + s_meshCap, 0, (cap - s_meshCap) * sizeof(*grown));
         s_meshBuf = grown;
+        updated = realloc(s_meshUpdated, cap * sizeof(*updated));
+        if (!updated)
+            return 0;
+        memset(updated + s_meshCap, 0, (cap - s_meshCap) * sizeof(*updated));
+        s_meshUpdated = updated;
+        box = realloc(s_meshBox, cap * sizeof(*box));
+        if (!box)
+            return 0;
+        s_meshBox = box;
         s_meshCap = cap;
     }
+    mesh_Box(i, v, count);
     gl.GenBuffers(1, &s_meshBuf[i]);
     gl.BindBuffer(GL_ARRAY_BUFFER, s_meshBuf[i]);
     gl.BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(count > 0 ? count : 0) * sizeof(*v), v, GL_STATIC_DRAW);
@@ -1446,6 +1565,8 @@ void __cdecl port_GpuMeshUpdate(int mesh, const PortGpuMeshVertex *v, int count)
 
     if (!buf || count < 0 || !gl_activate())
         return;
+    s_meshUpdated[mesh - 1] = ++s_meshUpdates;
+    mesh_Box(mesh - 1, v, count);
     gl.BindBuffer(GL_ARRAY_BUFFER, *buf);
     gl.BufferData(GL_ARRAY_BUFFER, (GLsizeiptr)count * sizeof(*v), v, GL_DYNAMIC_DRAW);
 }
@@ -1470,6 +1591,244 @@ static void mat_Mul(float o[4][4], const float a[4][4], const float b[4][4])
             o[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j] + a[i][3] * b[3][j];
 }
 
+void __cdecl port_GpuMirrorKeep(int on)
+{
+    s_mirKeep = on;
+    if (!on)
+        s_mirCount = s_mirMade = 0;
+}
+
+static void mirror_Keep(int mesh, int strip, int first, int count, const PortGpuMeshState *m)
+{
+    MirrorDraw *d;
+
+    if (s_mirCount == s_mirCap) {
+        int cap = s_mirCap ? s_mirCap * 2 : 512;
+
+        d = realloc(s_mirDraw, cap * sizeof(*d));
+        if (!d)
+            return;
+        s_mirDraw = d;
+        s_mirCap = cap;
+    }
+    d = &s_mirDraw[s_mirCount++];
+    d->mesh = mesh;
+    d->strip = strip;
+    d->first = first;
+    d->count = count;
+    d->updated = s_meshUpdated[mesh - 1];
+    d->state = s_state;
+    d->m = *m;
+}
+
+/* the picture at the target's size; 0 if it can't be */
+static int mirror_Target(void)
+{
+    int w = s_tw, h = s_th;
+
+    if (s_mirFbo && s_mirW == w && s_mirH == h)
+        return 1;
+    if (s_mirFbo) {
+        gl.DeleteFramebuffers(1, &s_mirFbo);
+        gl.DeleteTextures(1, &s_mirColour);
+        gl.DeleteRenderbuffers(1, &s_mirDepth);
+    }
+    gl.ActiveTexture(GL_TEXTURE0);
+    gl.GenTextures(1, &s_mirColour);
+    gl.BindTexture(GL_TEXTURE_2D, s_mirColour);
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+    gl.GenRenderbuffers(1, &s_mirDepth);
+    gl.BindRenderbuffer(GL_RENDERBUFFER, s_mirDepth);
+    gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
+    gl.GenFramebuffers(1, &s_mirFbo);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, s_mirFbo);
+    gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_mirColour, 0);
+    gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, s_mirDepth);
+    s_mirW = w;
+    s_mirH = h;
+    return gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+}
+
+/* The part of the frame the mesh covers, in the game's NDC (its -1..1 is the 640 columns; a wide view goes past
+   them), from its box's edges cut at the eye. 0 if it is off the screen. */
+static int mirror_Rect(int mesh, const PortGpuMeshState *m, float r[4])
+{
+    const float *b = s_meshBox[mesh - 1], wide = s_fw / s_width, pad = 0.04f;  /* the ripples reach past it */
+    float wv[4][4], c[4][4], q[8][4];
+    int i, j, k, any = 0;
+
+    mat_Mul(wv, m->world, m->view);
+    mat_Mul(c, wv, m->proj);
+    for (i = 0; i < 8; i++)
+        for (j = 0; j < 4; j++)
+            q[i][j] = b[i & 1 ? 3 : 0] * c[0][j] + b[i & 2 ? 4 : 1] * c[1][j] + b[i & 4 ? 5 : 2] * c[2][j] + c[3][j];
+    for (i = 0; i < 8; i++) {
+        for (k = 1; k < 8; k <<= 1) {
+            const float *e = q[i], *f = q[i ^ k];
+            float t, w, x, y;
+
+            if (e[3] < 1.0f) {
+                if (f[3] < 1.0f)
+                    continue;
+                t = (1.0f - e[3]) / (f[3] - e[3]);
+            } else {
+                t = 0.0f;
+            }
+            w = e[3] + (f[3] - e[3]) * t;
+            x = (e[0] + (f[0] - e[0]) * t) / w;
+            y = (e[1] + (f[1] - e[1]) * t) / w;
+            if (!any || x < r[0])
+                r[0] = x;
+            if (!any || y < r[1])
+                r[1] = y;
+            if (!any || x > r[2])
+                r[2] = x;
+            if (!any || y > r[3])
+                r[3] = y;
+            any = 1;
+        }
+    }
+    if (!any)
+        return 0;
+    r[0] = r[0] - pad < -wide ? -wide : r[0] - pad;
+    r[1] = r[1] - pad < -1.0f ? -1.0f : r[1] - pad;
+    r[2] = r[2] + pad > wide ? wide : r[2] + pad;
+    r[3] = r[3] + pad > 1.0f ? 1.0f : r[3] + pad;
+    return r[0] < r[2] && r[1] < r[3];
+}
+
+/* whether any of a kept mesh can be in the picture: above the plane, and in the rectangle seen by view */
+static int mirror_Sees(const MirrorDraw *d, const float view[4][4])
+{
+    const float *b = s_meshBox[d->mesh - 1];
+    float c[3], w[3], v[3], radius = 0.0f, scale = 0.0f;
+    int i, k;
+
+    for (i = 0; i < 3; i++) {
+        const float *row = d->m.world[i];
+        float s = row[0] * row[0] + row[1] * row[1] + row[2] * row[2], h = (b[i + 3] - b[i]) * 0.5f;
+
+        c[i] = (b[i] + b[i + 3]) * 0.5f;
+        radius += h * h;
+        if (s > scale)
+            scale = s;
+    }
+    radius = sqrtf(radius * scale);
+    for (k = 0; k < 3; k++)
+        w[k] = c[0] * d->m.world[0][k] + c[1] * d->m.world[1][k] + c[2] * d->m.world[2][k] + d->m.world[3][k];
+    if (w[0] * s_mirPlane[0] + w[1] * s_mirPlane[1] + w[2] * s_mirPlane[2] + s_mirPlane[3] < -radius)
+        return 0;
+    for (k = 0; k < 3; k++)
+        v[k] = w[0] * view[0][k] + w[1] * view[1][k] + w[2] * view[2][k] + view[3][k];
+    for (i = 0; i < 4; i++) {  /* x - left w >= 0, y - bottom w >= 0, right w - x >= 0, top w - y >= 0 */
+        const float sign = i < 2 ? 1.0f : -1.0f;
+        float n[4];
+
+        for (k = 0; k < 4; k++)
+            n[k] = sign * (d->m.proj[k][i & 1] - s_mirRect[i] * d->m.proj[k][3]);
+        if (v[0] * n[0] + v[1] * n[1] + v[2] * n[2] + n[3]
+            < -radius * sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]))
+            return 0;
+    }
+    return 1;
+}
+
+static WaterSeen *water_Seen(int mesh)
+{
+    static int next;
+    WaterSeen *w;
+    int i;
+
+    for (i = 0; i < 16 && s_seen[i].mesh != mesh; i++)
+        ;
+    if (i == 16) {
+        i = next++ % 16;
+        s_seen[i].mesh = mesh;
+        s_seen[i].asked = s_seen[i].hidden = 0;
+    }
+    w = &s_seen[i];
+    if (!w->query)
+        gl.GenQueries(1, &w->query);
+    if (w->asked) {
+        GLuint done = 0, any = 1;
+
+        gl.GetQueryObjectuiv(w->query, GL_QUERY_RESULT_AVAILABLE, &done);
+        if (done) {
+            gl.GetQueryObjectuiv(w->query, GL_QUERY_RESULT, &any);
+            w->hidden = !any;
+            w->asked = 0;
+        }
+    }
+    return w;
+}
+
+int __cdecl port_GpuMirror(const float p[4], int mesh, const PortGpuMeshState *water, float steps)
+{
+    const PortGpuState was = s_state;
+    float m[4][4], r[4];
+    int i, j, x, y;
+
+    if (s_skip || !s_mirCount || !gl_mesh(mesh) || !gl_activate() || !mirror_Rect(mesh, water, r))
+        return 0;
+    s_seenNow = water_Seen(mesh);
+    if (s_seenNow->hidden)
+        return 0;
+    if (s_mirMade && fabsf(p[0] - s_mirPlane[0]) + fabsf(p[1] - s_mirPlane[1]) + fabsf(p[2] - s_mirPlane[2]) < 0.001f
+        && fabsf(p[3] - s_mirPlane[3]) < 0.5f) {
+        if (r[0] >= s_mirRect[0] && r[1] >= s_mirRect[1] && r[2] <= s_mirRect[2] && r[3] <= s_mirRect[3])
+            return 1;
+    }
+    if (!mirror_Target())
+        return 0;
+    memcpy(s_mirPlane, p, sizeof(s_mirPlane));
+    memcpy(s_mirRect, r, sizeof(s_mirRect));
+    s_mirEye = p[3];                /* the eye, -t x R' of the view's rotation and move */
+    for (i = 0; i < 3; i++)
+        s_mirEye -= p[i] * (water->view[3][0] * water->view[i][0] + water->view[3][1] * water->view[i][1]
+                            + water->view[3][2] * water->view[i][2]);
+    s_mirPhase = fmodf(steps, 16.0f) / 16.0f;  /* 4096 a step */
+    for (i = 0; i < 4; i++)  /* a point p goes to p - 2 (p . plane) n */
+        for (j = 0; j < 4; j++)
+            m[i][j] = (i == j) - (j < 3 ? 2.0f * p[i] * p[j] : 0.0f);
+    s_mirroring = 1;
+    gl_bindTarget();
+    x = (int)((r[0] * s_width / s_fw + 1.0f) * 0.5f * s_mirW);
+    y = (int)((r[1] + 1.0f) * 0.5f * s_mirH);
+    gl.Enable(GL_SCISSOR_TEST);
+    gl.Scissor(x, y, (int)((r[2] * s_width / s_fw + 1.0f) * 0.5f * s_mirW) + 1 - x,
+               (int)((r[3] + 1.0f) * 0.5f * s_mirH) + 1 - y);
+    gl.DepthMask(GL_TRUE);
+    gl.ClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    gl.Enable(GL_CLIP_DISTANCE0);
+    for (i = 0; i < s_mirCount; i++) {
+        MirrorDraw *d = &s_mirDraw[i];
+        PortGpuMeshState ms = d->m;
+
+        if (!gl_mesh(d->mesh) || s_meshUpdated[d->mesh - 1] != d->updated)
+            continue;
+        mat_Mul(ms.view, m, d->m.view);
+        if (!mirror_Sees(d, ms.view))
+            continue;
+        s_state = d->state;
+        /* mirrored, a triangle winds the other way */
+        s_state.cull = s_state.cull == PORT_CULL_CW ? PORT_CULL_CCW : s_state.cull == PORT_CULL_CCW ? PORT_CULL_CW : 0;
+        port_GpuDrawMesh(d->mesh, d->strip, d->first, d->count, &ms);
+    }
+    gl.Disable(GL_CLIP_DISTANCE0);
+    gl.Disable(GL_SCISSOR_TEST);
+    s_mirroring = 0;
+    s_mirMade = 1;
+    s_state = was;
+    gl_bindTarget();
+    return 1;
+}
+
 void __cdecl port_GpuDrawMesh(int mesh, int strip, int first, int count, const PortGpuMeshState *m)
 {
     GLuint *buf = gl_mesh(mesh);
@@ -1479,8 +1838,24 @@ void __cdecl port_GpuDrawMesh(int mesh, int strip, int first, int count, const P
 
     if (s_skip || !buf || count <= 0 || !gl_activate())
         return;
+    if (s_mirKeep && !s_mirroring && s_state.zEnable && s_state.zWrite)
+        mirror_Keep(mesh, strip, first, count, m);
     gl_bindTarget();
     gl.UseProgram(s_meshProg);
+    if (s_mirroring) {      /* the plane as the mesh has it: p x world . plane is p . (world x plane) */
+        const float *q = s_mirPlane;
+        float clip[4];
+
+        for (i = 0; i < 4; i++)
+            clip[i] = m->world[i][0] * q[0] + m->world[i][1] * q[1] + m->world[i][2] * q[2] + m->world[i][3] * q[3];
+        gl.Uniform4f(u_meshClip, clip[0], clip[1], clip[2], clip[3]);
+        for (i = 0; i < 4; i++)     /* 65536 a turn */
+            clip[i] = (m->world[i][0] * 133.0f + m->world[i][2] * 150.0f) / 65536.0f;
+        gl.Uniform4f(u_meshWarpAngle, clip[0], clip[1], clip[2], clip[3]);
+        gl.Uniform4f(u_meshWarp, s_mirEye, s_mirPhase, 2.0f / s_fw, 2.0f / s_height);
+    } else {
+        gl.Uniform4f(u_meshWarp, 0.0f, 0.0f, 0.0f, 0.0f);
+    }
     gl.BindVertexArray(s_meshVao);
     gl.BindBuffer(GL_ARRAY_BUFFER, *buf);
     gl.EnableVertexAttribArray(0);
@@ -1535,7 +1910,16 @@ void __cdecl port_GpuDrawMesh(int mesh, int strip, int first, int count, const P
         gl.Uniform3fv(u_meshLightAtt, lights, &att[0][0]);
     }
     gl_applyState(&s_fsMesh, &s_state, 1);
-    gl.DrawArrays(strip ? GL_TRIANGLE_STRIP : GL_TRIANGLES, first, count);
+    if (s_seenNow && !s_mirroring && !s_seenNow->asked) {
+        gl.BeginQuery(GL_ANY_SAMPLES_PASSED, s_seenNow->query);
+        gl.DrawArrays(strip ? GL_TRIANGLE_STRIP : GL_TRIANGLES, first, count);
+        gl.EndQuery(GL_ANY_SAMPLES_PASSED);
+        s_seenNow->asked = 1;
+    } else {
+        gl.DrawArrays(strip ? GL_TRIANGLE_STRIP : GL_TRIANGLES, first, count);
+    }
+    if (!s_mirroring)
+        s_seenNow = NULL;
     gl.BindVertexArray(s_vao);
 }
 
@@ -2239,6 +2623,7 @@ void __cdecl port_GpuPresent(void)
 
     if (!gl_activate())
         return;
+    s_mirCount = s_mirMade = 0;
     overlayShot = s_shotPath[0] && s_overlay;  /* with the menu up, the shot is the window's */
     if (s_shotPath[0] && !overlayShot)
         gl_saveShot();
