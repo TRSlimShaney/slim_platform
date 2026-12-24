@@ -1,6 +1,6 @@
 # slim_platform
 
-The platform the ports share: Port Hydro (`../port_hydro`, Hydro Thunder PC 2000) and Port Offroad (`../port_offroad`, Offroad Thunder, MAT3 PC). Nothing is built here by itself: each port's own CMake project includes `cmake/` and compiles `platform/`. Split out of `../open_scalefx` on 2026-12-22 (the history up to then is in that repository). The plan and its status are in `../open_scalefx/docs/plan.md`; don't bring it back here, it was taken out of this repository on purpose.
+The platform the ports share: Port Hydro (`../port_hydro`, Hydro Thunder PC 2000) and Port Offroad (`../port_offroad`, Offroad Thunder, MAT3 PC). Nothing is built here by itself: each port's own CMake project includes `cmake/` and compiles `platform/`. Split out of `../open_scalefx` on 2026-12-22 (the history up to then is not published). The plan and its status are in `../open_scalefx/docs/plan.md`; don't bring it back here, it was taken out of this repository on purpose.
 
 ## Layout
 - The layers and their interfaces: `docs/engine.md`. The internet lobbies' protocol: `docs/net_lobby.md`.
