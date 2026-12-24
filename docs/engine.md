@@ -72,7 +72,7 @@ Code that reads a game's memory and is shared, compiled into each game with its 
   fields and callbacks (`port_<game>/glue/room_port.c`).
 
 Most of the games' code stays apart: their SCLFX modules share little that is the same code
-(`tools/sclfx_diff.py` compares them).
+(`open_scalefx/tools/sclfx_diff.py` compares them).
 
 ## The games side by side
 
