@@ -70,6 +70,17 @@ static int head_Newer(const RpHeader *a, const RpHeader *b)
     return 0;
 }
 
+/* the header at f's start: 0 if it isn't a replay's. Its names end inside their arrays, whatever the file has. */
+static int head_Take(FILE *f, RpHeader *h)
+{
+    if (fread(h, sizeof(*h), 1, f) != 1 || h->magic != SCALEFX_REPLAY_MAGIC || h->format < RP_FORMAT_OLDEST
+        || h->format > RP_FORMAT)
+        return 0;
+    h->trackName[sizeof(h->trackName) - 1] = 0;
+    h->boatName[sizeof(h->boatName) - 1] = 0;
+    return 1;
+}
+
 static int head_Read(const char *path, RpHeader *h)
 {
     FILE *f = fopen(path, "rb");
@@ -77,8 +88,7 @@ static int head_Read(const char *path, RpHeader *h)
 
     if (f == NULL)
         return 0;
-    ok = fread(h, sizeof(*h), 1, f) == 1 && h->magic == SCALEFX_REPLAY_MAGIC && h->format >= RP_FORMAT_OLDEST
-         && h->format <= RP_FORMAT;
+    ok = head_Take(f, h);
     fclose(f);
     return ok;
 }
@@ -301,9 +311,7 @@ void *__cdecl port_ReplayFileLoad(const char *path, RpHeader *h)
 
     if (f == NULL)
         return NULL;
-    if (fread(h, sizeof(*h), 1, f) != 1 || h->magic != SCALEFX_REPLAY_MAGIC || h->format < RP_FORMAT_OLDEST
-        || h->format > RP_FORMAT
-        || h->packedBytes == 0 || h->packedBytes > (256u << 20) || h->bodyBytes > (256u << 20))
+    if (!head_Take(f, h) || h->packedBytes == 0 || h->packedBytes > (256u << 20) || h->bodyBytes > (256u << 20))
         goto out;
     packed = malloc(h->packedBytes);
     body = malloc(h->bodyBytes);
