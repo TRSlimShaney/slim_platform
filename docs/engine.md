@@ -58,7 +58,7 @@ server build (`scalefx_add_lobby`: a game name and protocol number of its own, s
 | Replays | `replay_file.c`, `menu_replays.c` | `port_replay.h`, `port_replaypage.h` | Its own recording and playback; the platform keeps the files in `replays\` and the REPLAYS page lists and plays them |
 | Game memory | `gamemem.c` | `port_gamemem.h` | Names its sections and heaps; the platform saves, puts back, hashes and compares them, tracks a step's writes and keeps an undo log (Offroad's fps setting and rollback) |
 | Arcade data | `chd.c` | `port_chd.h` | The disk image, the file in it and its SHA-256; the platform copies the file out |
-| Crashes | `crash_win.c` | — | The host installs it; a crash prints the address, the function and line, the callers and the game's frame |
+| Crashes | `crash_win.c` | — | The host installs it; a crash prints the address, the function and line, the callers and the game's frame, and first adds the addresses to `crash.txt` in the game's folder |
 
 ## `engine/` (in `../open_scalefx`)
 

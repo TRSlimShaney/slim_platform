@@ -6,11 +6,16 @@
  * them: -mframe-pointer=all), the address read or written and the registers. Hydro's original
  * reported a crash with the nearest Hydro.map label (Win_ReportException).
  *
+ * The addresses go out first, before any name is looked up, and to crash.txt in the game's folder
+ * as well (added to, with the time and the exe's link time): a player has no console, and dbghelp
+ * needs the heap, which may be what broke; it has crashed here itself, and the report was lost.
+ *
  * Normal C conventions.
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <dbghelp.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -67,6 +72,49 @@ void port_Backtrace(void *frame)
     fflush(stderr);
 }
 
+/* a line of the report, to stderr and the file, with nothing from the heap */
+static void crash_Line(HANDLE file, const char *fmt, ...)
+{
+    char line[512];
+    DWORD n;
+    va_list ap;
+
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE), line, (DWORD)strlen(line), &n, NULL);
+    if (file != INVALID_HANDLE_VALUE)
+        WriteFile(file, line, (DWORD)strlen(line), &n, NULL);
+}
+
+static void crash_Addresses(const EXCEPTION_RECORD *r, const CONTEXT *c)
+{
+    HANDLE file = CreateFileA("crash.txt", FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    const char *base = (const char *)GetModuleHandleA(NULL);
+    const IMAGE_NT_HEADERS *pe = (const IMAGE_NT_HEADERS *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+    const DWORD *fp = (const DWORD *)c->Ebp;
+    MEMORYSTATUSEX mem = {sizeof(mem)};
+    SYSTEMTIME t;
+    int i;
+
+    GetLocalTime(&t);
+    GlobalMemoryStatusEx(&mem);
+    crash_Line(file, "crash: %04d-%02d-%02d %02d:%02d:%02d, build %08lX, frame %ld, %lu MB of addresses free\r\n", t.wYear,
+               t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, pe->FileHeader.TimeDateStamp, s_frame ? *s_frame : -1L,
+               (unsigned long)(mem.ullAvailVirtual >> 20));
+    crash_Line(file, "crash: %08lX at exe+%X", r->ExceptionCode, (unsigned)((const char *)r->ExceptionAddress - base));
+    if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2)
+        crash_Line(file, " %s %08lX", r->ExceptionInformation[0] ? "writing" : "reading",
+                   (unsigned long)r->ExceptionInformation[1]);
+    crash_Line(file, "\r\ncrash: from");
+    for (i = 0; i < 20 && fp && !IsBadReadPtr(fp, 8); i++, fp = (const DWORD *)fp[0])
+        crash_Line(file, " exe+%X", (unsigned)(fp[1] - (DWORD)(size_t)base));
+    crash_Line(file, "\r\ncrash: eax %08lX ebx %08lX ecx %08lX edx %08lX esi %08lX edi %08lX ebp %08lX esp %08lX\r\n\r\n",
+               c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
+    if (file != INVALID_HANDLE_VALUE)
+        CloseHandle(file);
+}
+
 static LONG WINAPI port_CrashFilter(EXCEPTION_POINTERS *info)
 {
     EXCEPTION_RECORD *r = info->ExceptionRecord;
@@ -74,7 +122,10 @@ static LONG WINAPI port_CrashFilter(EXCEPTION_POINTERS *info)
     unsigned int base = (unsigned int)GetModuleHandleA(NULL);
     unsigned int at = (unsigned int)r->ExceptionAddress;
     char where[512];
+    static volatile LONG written;
 
+    if (InterlockedExchange(&written, 1) == 0)
+        crash_Addresses(r, c);
     port_Symbolize(at, where, sizeof(where));
     fflush(stdout);
     fprintf(stderr, "port: exception %08lX at %08X (exe+%X), frame %ld\nport:   in %s\n",

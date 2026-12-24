@@ -1002,11 +1002,12 @@ int __cdecl port_JoyButtonName(int button, char *out)
    hatright press the POV hat of a second virtual device, a plain joystick (2 axes, 4 buttons, 1
    hat: its hat is buttons 5-8 to the game), plugged in when the script has one. An axis's name
    (SDL's: leftx, lefty, rightx, righty, lefttrigger, righttrigger) pushes it all the way, the
-   negative way with a - after it (leftx-). */
+   negative way with a - after it (leftx-); @ and a percentage after that, only so far (leftx-@40,
+   righttrigger@60). */
 #define PAD_SCRIPT_MAX 256
 static struct {
     long frame, len;
-    int button;
+    int button, percent;
 } s_padScript[PAD_SCRIPT_MAX];
 static int s_padScriptCount;
 static SDL_Joystick *s_virtualPad;
@@ -1019,7 +1020,9 @@ int __cdecl port_PadScript(long frame, const char *button, long len)
 {
     int b = SDL_GameControllerGetButtonFromString(button);
     char axis[32];
-    size_t n = strlen(button);
+    const char *part = strchr(button, '@');
+    int percent = part ? SDL_atoi(part + 1) : 100;
+    size_t n = part ? (size_t)(part - button) : strlen(button);
     int neg = n > 0 && button[n - 1] == '-';
 
     SDL_snprintf(axis, sizeof(axis), "%.*s", (int)(n - neg), button);
@@ -1034,11 +1037,12 @@ int __cdecl port_PadScript(long frame, const char *button, long len)
         b = PAD_HAT_BASE + SDL_HAT_LEFT;
     else if (!strcmp(button, "hatright"))
         b = PAD_HAT_BASE + SDL_HAT_RIGHT;
-    if (b == SDL_CONTROLLER_BUTTON_INVALID || s_padScriptCount >= PAD_SCRIPT_MAX || len < 1)
+    if (b == SDL_CONTROLLER_BUTTON_INVALID || s_padScriptCount >= PAD_SCRIPT_MAX || len < 1 || percent < 0 || percent > 100)
         return 0;
     s_padScript[s_padScriptCount].frame = frame;
     s_padScript[s_padScriptCount].len = len;
     s_padScript[s_padScriptCount].button = b;
+    s_padScript[s_padScriptCount].percent = percent;
     s_padScriptCount++;
     return 1;
 }
@@ -1099,12 +1103,17 @@ static void port_PadScriptFrame(long frame)
         return;
     memset(down, 0, sizeof(down));
     memset(axes, 0, sizeof(axes));
+    /* a trigger's axis goes from end to end: its middle would be half pressed */
+    axes[SDL_CONTROLLER_AXIS_TRIGGERLEFT] = axes[SDL_CONTROLLER_AXIS_TRIGGERRIGHT] = -32768;
     for (i = 0; i < s_padScriptCount; i++) {
         if (frame >= s_padScript[i].frame && frame < s_padScript[i].frame + s_padScript[i].len) {
             if (s_padScript[i].button >= PAD_AXIS_BASE) {
                 int a = (s_padScript[i].button - PAD_AXIS_BASE) & ~PAD_AXIS_NEG;
 
-                axes[a] = s_padScript[i].button & PAD_AXIS_NEG ? -32768 : 32767;
+                if (a == SDL_CONTROLLER_AXIS_TRIGGERLEFT || a == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)
+                    axes[a] = (Sint16)(-32768 + 65535 * s_padScript[i].percent / 100);
+                else
+                    axes[a] = (Sint16)((s_padScript[i].button & PAD_AXIS_NEG ? -32768 : 32767) * s_padScript[i].percent / 100);
                 if (frame == s_padScript[i].frame)
                     SDL_Log("port: frame %ld: pad %s%s", frame, SDL_GameControllerGetStringForAxis(a),
                             s_padScript[i].button & PAD_AXIS_NEG ? "-" : "");
