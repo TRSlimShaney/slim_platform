@@ -165,7 +165,7 @@ static GLuint s_prog, s_blitProg;
    the meshes' (s_meshProg). */
 typedef struct FsUniforms {
     GLint hasTex, modulate, fog, fogColour, fogStart, fogEnd, fogTable, alphaTest, alphaFunc, alphaRef,
-        mix, twin, depthMul, alphaVertex, colourAdd, constant, zBuffer;
+        mix, twin, sphere, depthMul, alphaVertex, colourAdd, constant, zBuffer;
     unsigned char fogTableSent[64];  /* fog 2's densities (port_gpu.h), as last sent */
     int fogTableValid;
 } FsUniforms;
@@ -175,7 +175,7 @@ static GLint u_scale, u_offset;
    vertex count, by handle - 1 */
 static GLuint s_meshProg, s_meshVao;
 static GLint u_meshScale, u_meshOffset, u_meshHalf, u_meshWorldView, u_meshNormal, u_meshProj, u_meshAmbient,
-    u_meshLights, u_meshLightPos, u_meshLightColour, u_meshLightRange, u_meshLightAtt;
+    u_meshLights, u_meshWeights, u_meshLightPos, u_meshLightColour, u_meshLightRange, u_meshLightAtt;
 static GLuint *s_meshBuf;
 static int s_meshCap;
 static GLuint s_samplers[6];  /* wrap * 2 + filter (wrap 2: transparent border) */
@@ -280,6 +280,7 @@ static const char *s_fs =
     "uniform int u_hasTex, u_modulate, u_fog, u_alphaTest, u_alphaFunc, u_twin;\n"
     "uniform float u_alphaRef, u_fogStart, u_fogEnd, u_mix;\n"
     "uniform float u_depthMul;                /* 1, or less for a biased decal (port_gpu.h) */\n"
+    "uniform int u_sphere;                    /* port_gpu.h: u_tex2 by the normal, x u_tex's alpha */\n"
     "uniform int u_alphaVertex, u_colourAdd, u_zBuffer; /* port_gpu.h's Direct3D 9 modes */\n"
     "uniform vec3 u_constant;\n"
     "uniform vec3 u_fogColour;\n"
@@ -305,6 +306,8 @@ static const char *s_fs =
     "        vec4 t2 = texture(u_tex, v_uv2);\n"
     "        t = vec4(t.rgb * t2.rgb, min(t.a + t2.a, 1.0));\n"
     "    }\n"
+    "    if (u_sphere != 0)\n"
+    "        t = vec4(texture(u_tex2, v_uv2).rgb * (u_alphaVertex != 0 ? 1.0 : t.a), t.a);\n"
     "    vec4 c = u_modulate != 0 ? t * v_colour : t;\n"
     "    if (u_colourAdd != 0)\n"
     "        c.rgb = min(t.rgb + u_constant, 1.0);\n"
@@ -352,7 +355,7 @@ static const char *s_meshVs =
     "uniform mat4 u_worldView, u_proj;\n"
     "uniform mat3 u_normal;                   /* worldView's inverse transpose */\n"
     "uniform vec3 u_ambient;\n"
-    "uniform int u_lights;\n"
+    "uniform int u_lights, u_weights;\n"
     "uniform vec3 u_lightPos[8];              /* in view space */\n"
     "uniform vec3 u_lightColour[8];\n"
     "uniform float u_lightRange[8];\n"
@@ -383,9 +386,11 @@ static const char *s_meshVs =
     "        lit += u_lightColour[i] * (max(dot(n, d / dist), 0.0) * att);\n"
     "    }\n"
     "    v_colour = vec4(clamp(u_ambient + a_colour.rgb * lit, 0.0, 1.0), a_colour.a);\n"
+    "    if (u_weights != 0)\n"
+    "        v_colour.rgb = u_ambient * a_colour.rgb;\n"
     "    v_specular = vec3(0.0);\n"
     "    v_uv = a_uv;\n"
-    "    v_uv2 = vec2(0.0);\n"
+    "    v_uv2 = dot(n, n) > 0.0 ? normalize(n).xy * 0.5 + 0.5 : vec2(0.5);  /* u_sphere's */\n"
     "    v_depth = c.w;                        /* the eye depth, for the fog */\n"
     "}\n";
 
@@ -1006,6 +1011,7 @@ static void gl_fsLocate(GLuint prog, FsUniforms *u)
     u->alphaRef = gl.GetUniformLocation(prog, "u_alphaRef");
     u->mix = gl.GetUniformLocation(prog, "u_mix");
     u->twin = gl.GetUniformLocation(prog, "u_twin");
+    u->sphere = gl.GetUniformLocation(prog, "u_sphere");
     u->depthMul = gl.GetUniformLocation(prog, "u_depthMul");
     u->alphaVertex = gl.GetUniformLocation(prog, "u_alphaVertex");
     u->colourAdd = gl.GetUniformLocation(prog, "u_colourAdd");
@@ -1039,6 +1045,7 @@ static int gl_createObjects(void)
     u_meshProj = gl.GetUniformLocation(s_meshProg, "u_proj");
     u_meshAmbient = gl.GetUniformLocation(s_meshProg, "u_ambient");
     u_meshLights = gl.GetUniformLocation(s_meshProg, "u_lights");
+    u_meshWeights = gl.GetUniformLocation(s_meshProg, "u_weights");
     u_meshLightPos = gl.GetUniformLocation(s_meshProg, "u_lightPos");
     u_meshLightColour = gl.GetUniformLocation(s_meshProg, "u_lightColour");
     u_meshLightRange = gl.GetUniformLocation(s_meshProg, "u_lightRange");
@@ -1343,6 +1350,15 @@ static void gl_applyState(FsUniforms *u, const PortGpuState *s, int zBuffer)
     } else {
         gl.Uniform1f(u->mix, 0.0f);
     }
+    if (s->sphere) {
+        int all = s->texture2;
+
+        gl.ActiveTexture(GL_TEXTURE1);
+        gl.BindTexture(GL_TEXTURE_2D, all > 0 && all < PORT_GPU_MAX_TEXTURES && s_tex[all] ? s_tex[all] : s_white);
+        gl.BindSampler(1, s_samplers[1]);  /* clamped, bilinear */
+        gl.ActiveTexture(GL_TEXTURE0);
+    }
+    gl.Uniform1i(u->sphere, s->sphere);
     gl.Uniform1i(u->modulate, s->modulate);
     gl.Uniform1i(u->fog, s->fog);
     gl.Uniform3f(u->fogColour, ((s->fogColour >> 16) & 0xFF) / 255.0f,
@@ -1511,6 +1527,7 @@ void __cdecl port_GpuDrawMesh(int mesh, int strip, int first, int count, const P
         range[i] = l->range;
     }
     gl.Uniform1i(u_meshLights, lights);
+    gl.Uniform1i(u_meshWeights, m->weights);
     if (lights) {
         gl.Uniform3fv(u_meshLightPos, lights, &pos[0][0]);
         gl.Uniform3fv(u_meshLightColour, lights, &colour[0][0]);

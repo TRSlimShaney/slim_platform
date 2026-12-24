@@ -73,6 +73,9 @@ typedef struct PortGpuState {
     int opaque;        /* 1: no blending (D3DRS_ALPHABLENDENABLE off); blend is then unused */
     int zBuffer;       /* 1: the depth tested and written is the vertices' sz (Direct3D's z-buffer);
                           0: 1/rhw, the w-buffer Hydro's arcade had */
+    int sphere;        /* 1, a mesh's: the colour is texture2's (0: white) where the normal points, as a
+                          picture of all round (u, v = half the view's normal + a half), x the lit colour
+                          x texture's alpha: a pass added over the mesh (port_offroad's truck_port.c) */
 } PortGpuState;
 
 #define PORT_CULL_NONE 0
@@ -169,6 +172,8 @@ typedef struct PortGpuMeshState {
     float world[4][4], view[4][4], proj[4][4];
     float ambient[3];  /* D3DRS_AMBIENT, 0-1 */
     int lights;        /* how many of light[] are on */
+    int weights;       /* 1: the lit colour is ambient x the vertex colour, unclamped by any light: a light
+                          the vertices take each by its own share */
     PortGpuLight light[PORT_GPU_MAX_LIGHTS];
 } PortGpuMeshState;
 
