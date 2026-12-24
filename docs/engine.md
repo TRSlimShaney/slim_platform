@@ -55,7 +55,9 @@ server build (`scalefx_add_lobby`: a game name and protocol number of its own, s
 | Link | `net_udp.c`, `net_upnp.c` | `port_net.h` | A driver for its link's messages over UDP: every unit on the LAN and this PC, peers given, a lobby's relay; round trips for the input delay |
 | Lobbies (the protocol: `docs/net_lobby.md`) | `net_lobby.c`, `menu_lobby.c` | `port_lobbypage.h` | The LOBBY page's needs (`PortLobbyGame`): whether it is up, at rest, playing; opening and closing its link; the input delay and rollback a race would have; how a race starts |
 | Replays | `replay_file.c`, `menu_replays.c` | `port_replay.h`, `port_replaypage.h` | Its own recording and playback; the platform keeps the files in `replays\` and the REPLAYS page lists and plays them |
-| Game memory | `gamemem.c` | `port_gamemem.h` | Names its sections and heaps; the platform saves, puts back, hashes and compares them, tracks a step's writes and keeps an undo log (Offroad's fps setting and rollback) |
+| Game memory | `gamemem.c` | `port_gamemem.h` | Names its sections and heaps; the platform saves, puts back, hashes and compares them, tracks a step's writes and keeps an undo log |
+| Going back steps | `rewind.c` over `gamemem.c` | `port_rewind.h` | Says when a step starts and ends and how far to go back; the platform keeps the last steps' writes, puts the memory back and times it. Running the steps again, and their controls and sounds, is the game's |
+| Frames between steps | `pace.c` | `port_pace.h` | A rate; the platform says when the next frame is due, and when the driver ignores vsync (Hydro asks). What the frame blends, and the step's own clock, are the game's |
 | Arcade data | `chd.c` | `port_chd.h` | The disk image, the file in it and its SHA-256; the platform copies the file out |
 | Crashes | `crash_win.c` | — | The host installs it; a crash prints the address, the function and line, the callers and the game's frame, and first adds the addresses to `crash.txt` in the game's folder |
 
@@ -82,7 +84,7 @@ Most of the games' code stays apart: their SCLFX modules share little that is th
 | Convention | `__fastcall` | `__cdecl` |
 | Link | The arcade's `net_link`/`statemgr`, 8 units | The arcade's `network`/`gamenet`, rebuilt from `offroad3.exe`, 4 units |
 | Fps setting | Its own saves (`frame_port.c`: the step's memory before its draw and after it, and the step before's, for blending) | `platform/gamemem.c`: whole saves |
-| Rollback | `platform/gamemem.c`'s undo log (`rollback_port.c`); its arena a write-watched block | `platform/gamemem.c`'s undo log |
+| Rollback | `platform/rewind.c` (`rollback_port.c` runs the frames again itself); its arena a write-watched block | `platform/rewind.c` (`rollback_sdl.c` runs the steps again through the main loop) |
 | Replays | `glue/replay_port.c` | The decomp's `port/replay_port.c` |
 | Arcade data | Textures and sounds (`HT.R2`) | Sounds (`GD3.R2`) |
 
