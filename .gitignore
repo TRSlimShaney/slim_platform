@@ -2,4 +2,3 @@
 /build-*/
 __pycache__/
 /.venv/
-/docs/plan.md
