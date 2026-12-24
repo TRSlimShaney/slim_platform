@@ -7,6 +7,7 @@
  *
  * Normal C conventions.
  */
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -727,7 +728,13 @@ static void menu_Draw(int x, int y, int w, int h)
         else if (picked->bindPoll)
             hint = "PRESS A BUTTON TO BIND IT    ENTER: CLEAR    ESC: BACK";
         if (picked->setting >= 0 && port_SettingPending(picked->setting)) {
-            hint = "* TAKES EFFECT AT THE NEXT START";
+            static char pending[64];
+            char *c;
+
+            snprintf(pending, sizeof(pending), "* TAKES EFFECT %s", port_SettingPendingNote(picked->setting));
+            for (c = pending; *c; c++)
+                *c = (char)toupper((unsigned char)*c);
+            hint = pending;
             warn = 1;
         }
         if (picked->bad && (int)(SDL_GetTicks() - s_badUntil) < 0) {

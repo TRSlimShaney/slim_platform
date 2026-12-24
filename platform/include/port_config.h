@@ -49,7 +49,7 @@ typedef struct PortSettingsGame {
     void(__cdecl *loaded)(int setting, char *saved);
     /* port_SettingPending's answer for the setting, or -1 for the usual one */
     int(__cdecl *pending)(int setting);
-    /* where a pending value takes effect, for the log (else "at the next start") */
+    /* where a pending value takes effect, for the menu and the log (else "at the next start") */
     const char *(__cdecl *pendingNote)(int setting);
 } PortSettingsGame;
 
@@ -74,6 +74,7 @@ void __cdecl port_SettingsApply(void);
 const char *__cdecl port_SettingText(int setting);
 void __cdecl port_SettingStep(int setting, int dir);
 int __cdecl port_SettingPending(int setting);
+const char *__cdecl port_SettingPendingNote(int setting);  /* where a pending value takes effect: "at the next start" */
 int __cdecl port_SettingAvailable(int setting);
 
 /* Settings that are numbers or text, which a menu's own items show and assign: the value running,

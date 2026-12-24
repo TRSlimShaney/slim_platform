@@ -2,7 +2,7 @@
  * HT.R2 out of hydro.chd, Offroad's GD3.R2 out of offrthnd.chd.
  *
  * With the image in the game folder and no copy there, a game can offer once a run to copy the
- * file out of it (Hydro: over the attract mode, menu_sdl.c's dialog). The copy runs on a thread of
+ * file out of it (over the attract mode: port_chdpage.h's dialog). The copy runs on a thread of
  * its own while the dialog shows its progress.
  *
  * __cdecl on both sides: Hydro includes this in code with the fastcall default.

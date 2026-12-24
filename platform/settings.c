@@ -503,11 +503,17 @@ int __cdecl port_SettingPending(int setting)
     return strcmp(s_saved[setting], s_running[setting]) != 0;
 }
 
+const char *__cdecl port_SettingPendingNote(int setting)
+{
+    const char *note = s_game->pendingNote ? s_game->pendingNote(setting) : NULL;
+
+    return note ? note : "at the next start";
+}
+
 void __cdecl port_SettingStep(int setting, int dir)
 {
     const PortSettingDef *s;
     const char *const *words;
-    const char *note;
     int k, count;
 
     if (!valid(setting) || !s_game->defs[setting].words)
@@ -532,9 +538,8 @@ void __cdecl port_SettingStep(int setting, int dir)
         strcpy(s_running[setting], words[k]);
         s_game->apply(setting, s_running[setting], 1);
     }
-    note = s_game->pendingNote ? s_game->pendingNote(setting) : NULL;
     printf("port: setting %s = %s%s%s%s\n", s->key, s_saved[setting], port_SettingPending(setting) ? " (" : "",
-           port_SettingPending(setting) ? (note ? note : "at the next start") : "",
+           port_SettingPending(setting) ? port_SettingPendingNote(setting) : "",
            port_SettingPending(setting) ? ")" : "");
     save();
 }

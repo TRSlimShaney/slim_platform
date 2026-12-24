@@ -7,8 +7,8 @@
  * The data is a file on the cabinet's hard disk. Players have that disk as MAME's .chd, not as the
  * file, so the port copies the file out itself, once, into the game folder: at start-up when the
  * command line names the image (--arcade-chd FILE: port_ChdExtract), or on a thread of its own
- * while a game's dialog shows its progress (port_ChdInit, port_ChdOffer, port_ChdStart,
- * port_ChdProgress: Hydro's, over its attract mode).
+ * while the dialog shows its progress (port_ChdInit, port_ChdOffer, port_ChdStart,
+ * port_ChdProgress: menu_chd.c's, over a game's attract mode).
  *
  * The image (the Hydro project's docs/arcade.md, "Disk layout"; Offroad's is the same kind): a CHD
  * v5 hard disk of 512-byte sectors, read through libchdr (cmake/deps.cmake, BSD 3-clause). Its

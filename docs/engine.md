@@ -58,7 +58,7 @@ server build (`scalefx_add_lobby`: a game name and protocol number of its own, s
 | Game memory | `gamemem.c` | `port_gamemem.h` | Names its sections and heaps; the platform saves, puts back, hashes and compares them, tracks a step's writes and keeps an undo log |
 | Going back steps | `rewind.c` over `gamemem.c` | `port_rewind.h` | Says when a step starts and ends and how far to go back; the platform keeps the last steps' writes, puts the memory back and times it. Running the steps again, and their controls and sounds, is the game's |
 | Frames between steps | `pace.c` | `port_pace.h` | A rate; the platform says when the next frame is due, and when the driver ignores vsync (Hydro asks). What the frame blends, and the step's own clock, are the game's |
-| Arcade data | `chd.c` | `port_chd.h` | The disk image, the file in it and its SHA-256; the platform copies the file out |
+| Arcade data | `chd.c`, `menu_chd.c` | `port_chd.h`, `port_chdpage.h` | The disk image, the file in it and its SHA-256, and when it can be asked (`PortChdGame`); the platform offers to copy the file out and copies it |
 | Crashes | `crash_win.c` | — | The host installs it; a crash prints the address, the function and line, the callers and the game's frame, and first adds the addresses to `crash.txt` in the game's folder |
 
 ## `engine/` (in `../open_scalefx`)
