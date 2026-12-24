@@ -1,7 +1,7 @@
 /* port_gamemem.h - the game's memory (platform/gamemem.c): the regions that hold a game's state
  * (its globals, in sections of their own, and its heaps), saved and put back whole, and hashed.
  *
- * What frames drawn between steps need (docs/plan.md, Timing): a frame that only draws runs, and
+ * What frames drawn between steps need: a frame that only draws runs, and
  * the memory goes back to what the step left. A game names its regions once at start-up.
  *
  * Called from a game's host or glue, so every function carries its convention.

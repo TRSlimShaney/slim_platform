@@ -2,8 +2,7 @@
 
 Each port (Port Hydro, Port Offroad) builds one executable from its game's decomp and the code the
 games share, which is here. This is how the layers fit and what each interface asks of a game. Each game's
-own guide is `port_hydro/docs/port.md` and `port_offroad/docs/port_offroad.md`; the plan and its history are
-`docs/plan.md`.
+own guide is `port_hydro/docs/port.md` and `port_offroad/docs/port_offroad.md`.
 
 ## Four kinds of source, two conventions
 
@@ -72,8 +71,8 @@ Code that reads a game's memory and is shared, compiled into each game with its 
   group, face and mesh layouts are the same in both games; each gives its world through a struct of
   fields and callbacks (`port_<game>/glue/room_port.c`).
 
-What else might come here, and why most of the games' code stays apart (their SCLFX modules share
-little that is the same code), is `docs/plan.md`'s Phase 3.
+Most of the games' code stays apart: their SCLFX modules share little that is the same code
+(`tools/sclfx_diff.py` compares them).
 
 ## The games side by side
 
