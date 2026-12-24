@@ -3,7 +3,7 @@
 The platform the ports share: Port Hydro (`../port_hydro`, Hydro Thunder PC 2000) and Port Offroad (`../port_offroad`, Offroad Thunder, MAT3 PC). Nothing is built here by itself: each port's own CMake project includes `cmake/` and compiles `platform/`. Split out of `../open_scalefx` on 2026-12-22 (the history up to then is in that repository). The plan and its status are in `../open_scalefx/docs/plan.md`; don't bring it back here, it was taken out of this repository on purpose.
 
 ## Layout
-- The layers and their interfaces: `docs/engine.md`.
+- The layers and their interfaces: `docs/engine.md`. The internet lobbies' protocol: `docs/net_lobby.md`.
 - `platform/`: the game-agnostic layer (OpenGL renderer, audio output, SDL input, UDP link, lobbies, replay files, texture cache). Compiled with the normal C conventions. It calls game code only through functions declared with an explicit convention (`__fastcall` for Hydro).
 - `platform/include/`: the interfaces between `platform/` and each game. Every function in them carries its convention. A header that no `platform/*.c` uses belongs in the port's `include/`.
 - Code that reads a game's memory doesn't belong here: what Hydro and Offroad share of it is `../open_scalefx`'s `engine/`, which they pass to `scalefx_add_game` as `ENGINE_SOURCES`.

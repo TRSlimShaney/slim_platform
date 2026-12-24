@@ -53,7 +53,7 @@ server build (`scalefx_add_lobby`: a game name and protocol number of its own, s
 | Settings | `settings.c` | `port_config.h` | Its settings table (name, values, what each does) and hooks; the file is `port_<game>.cfg`, the command line over it |
 | Menu | `menu.c`, `font_win.c`, `text_sdl.c` | `port_menu.h`, `port_text.h` | Its pages (titles, items: settings, actions, values of its own, bindings, typed text) and its sounds; Esc, F1 or a pad's Start opens it |
 | Link | `net_udp.c`, `net_upnp.c` | `port_net.h` | A driver for its link's messages over UDP: every unit on the LAN and this PC, peers given, a lobby's relay; round trips for the input delay |
-| Lobbies | `net_lobby.c`, `menu_lobby.c` | `port_lobbypage.h` | The LOBBY page's needs (`PortLobbyGame`): whether it is up, at rest, playing; opening and closing its link; the input delay and rollback a race would have; how a race starts |
+| Lobbies (the protocol: `docs/net_lobby.md`) | `net_lobby.c`, `menu_lobby.c` | `port_lobbypage.h` | The LOBBY page's needs (`PortLobbyGame`): whether it is up, at rest, playing; opening and closing its link; the input delay and rollback a race would have; how a race starts |
 | Replays | `replay_file.c`, `menu_replays.c` | `port_replay.h`, `port_replaypage.h` | Its own recording and playback; the platform keeps the files in `replays\` and the REPLAYS page lists and plays them |
 | Game memory | `gamemem.c` | `port_gamemem.h` | Names its sections and heaps; the platform saves, puts back, hashes and compares them, tracks a step's writes and keeps an undo log (Offroad's fps setting and rollback) |
 | Arcade data | `chd.c` | `port_chd.h` | The disk image, the file in it and its SHA-256; the platform copies the file out |

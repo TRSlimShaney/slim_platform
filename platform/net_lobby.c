@@ -1,4 +1,4 @@
-/* net_lobby.c - the internet lobby's client (DECOMP_PLAN.md, Phase 11 item 6; docs/net_lobby.md).
+/* net_lobby.c - the internet lobby's client (docs/net_lobby.md).
  *
  * The lobby server is HydroThunderOnline's master and relay (htmaster, built with the port from
  * its own files: cmake/deps.cmake). This is the port's own client for it. With --lobby-server

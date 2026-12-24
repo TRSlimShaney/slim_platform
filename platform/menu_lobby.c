@@ -5,7 +5,7 @@
  * START RACE (the owner, with someone to race), and where the game can open and close its link
  * (Hydro's and Offroad's attract mode) HOST A GAME, JOIN, PASSWORD, LEAVE, and the lobby server's
  * games (CREATE A GAME, the listed ones, joined; a LOCKED one asks for the password first), as
- * port_hydro/docs/net_lobby.md tells. A guest in a lobby that allows direct connections is first asked
+ * docs/net_lobby.md tells. A guest in a lobby that allows direct connections is first asked
  * whether the others may see its address (USE DIRECT, USE RELAY, CANCEL), in place of the page;
  * the page opens by itself for that, and the first time the game lets it in a lobby.
  *
