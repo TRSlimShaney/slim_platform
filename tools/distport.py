@@ -15,9 +15,10 @@ in the port's build/dist/, from its Release build. A port calls main() with its 
 
 The package holds only what the projects make and the libraries' own files: the port's exe, htmaster.exe (the
 lobby server), the DLLs, the licenses of the code in them (in licenses/), the port's from_repo files and
-SHA256SUMS.txt. The archive is encrypted (AES-256, names too) with the password, which the release notes give: a
-plain zip of the exe set off antimalware programs falsely; with the contents encrypted they can't scan the exe
-until the player unpacks it. It needs 7-Zip's 7z.exe: on PATH, in Program Files, or named by SEVENZIP.
+SHA256SUMS.txt. The archive has a password (AES-256, names too), which isn't a secret: the release notes give it.
+Antivirus programs wrongly flagged a plain zip of the exe. Once unpacked, the files are ordinary ones that the
+player's antivirus can scan, and SHA256SUMS.txt lets anyone check them. Making the archive needs 7-Zip's 7z.exe: on
+PATH, in Program Files, or named by SEVENZIP.
 
 --check copies the package and the retail files into build/dist/check/ and runs it for a few seconds on a hidden
 desktop (hidden.py), so a package that won't start is caught before it's shared. The folder is deleted after a run

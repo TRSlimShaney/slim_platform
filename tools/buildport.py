@@ -13,7 +13,7 @@ VENV = os.path.join(SLIM, ".venv")
 def tool(*path):
     exe = os.path.join(VENV, *path)
     if not os.path.isfile(exe):
-        sys.exit(f"no {exe}: set up slim_platform's venv first (its CLAUDE.md)")
+        sys.exit(f"no {exe}: set up slim_platform's venv first (its README.md)")
     return exe.replace("\\", "/")
 
 
@@ -44,7 +44,7 @@ def main(root, doc):
                         f"-DCMAKE_MAKE_PROGRAM={ninja}",
                         f"-DCMAKE_TOOLCHAIN_FILE={os.path.join(SLIM, 'cmake', 'zig-toolchain.cmake')}",
                         f"-DZIG_EXE={tool('Lib', 'site-packages', 'ziglang', 'zig.exe')}", f"-DZIG_TARGET={args.zig_target}",
-                        f"-DCMAKE_BUILD_TYPE={args.config}", "-DSCALEFX_ROOT=" + SLIM.replace("\\", "/")] + [f"-D{d}" for d in args.defs], check=True)
+                        f"-DCMAKE_BUILD_TYPE={args.config}", "-DSLIM_PLATFORM_ROOT=" + SLIM.replace("\\", "/")] + [f"-D{d}" for d in args.defs], check=True)
     cmd = [cmake, "--build", build]
     if args.target:
         cmd += ["--target", args.target]
