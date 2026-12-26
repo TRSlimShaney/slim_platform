@@ -20,7 +20,8 @@
  * frame as 640x480 RGB565 (port_GpuReadFrame/WriteFrame): a read is the target scaled down to it,
  * and a write draws only the rectangle the game changed over the target, scaled up, so a panel
  * blitted over a picture leaves the rest at full resolution. port_GpuPresent scales the target
- * into the window, keeping its aspect.
+ * into the window, keeping its aspect; enlarged, with bilinear filtering or sharp-bilinear (the
+ * scale-filter setting, port_GpuSetScaleFilter).
  * Widescreen (--aspect, port_GpuSetWide): the target is wider than 4:3 by as many game pixels on
  * each side as d3d_port.c's port_WideSync has widened the game's 3D view (viewport.c, under PORT);
  * the vertex shader maps x from -wide to 640 + wide, so the HUD and the game's pictures, drawn in
@@ -167,6 +168,11 @@ static GLint u_rect, u_span;
 static GLuint s_fbo, s_fboColour, s_fboDepth;
 static GLuint s_vao, s_vbo, s_blitVao; GLuint s_vbo2;          /* the twin draw's second u, v (port_GpuSetUV2) */ const float *s_uv2;     /* for the next draw, or NULL */ int s_uv2Count;
 static GLuint s_prog, s_blitProg;
+/* The scale-filter setting: the target enlarged into the window sharp-bilinear (gl_presentSharp)
+   rather than bilinear. Its program is made when first needed; s_sharpTried: it was, or failed. */
+static int s_sharp, s_sharpTried;
+static GLuint s_sharpProg;
+static GLint u_sharpAt, u_sharpStep;
 /* The fragment shader's uniforms, in each program that has it: the screen triangles' (s_prog) and
    the meshes' (s_meshProg). */
 typedef struct FsUniforms {
@@ -442,6 +448,29 @@ static const char *s_blitFs =
     "uniform sampler2D u_tex;\n"
     "out vec4 o_colour;\n"
     "void main() { o_colour = vec4(texture(u_tex, v_uv).rgb, 1.0); }\n";
+
+/* The target enlarged into the window, sharp-bilinear: each of its pixels is flat but for an edge one
+   window pixel wide, blended by how much of that pixel each side covers. So pixels are even at any
+   size, and at a whole multiple there is no blending at all. One bilinear fetch, moved to where it
+   gives that blend; textureLod, as the place jumps between pixels and has no use of derivatives. */
+static const char *s_sharpVs =
+    "#version 330 core\n"
+    "void main() {\n"
+    "    gl_Position = vec4((gl_VertexID & 1) != 0 ? 3.0 : -1.0, (gl_VertexID & 2) != 0 ? 3.0 : -1.0, 0.0, 1.0);\n"
+    "}\n";
+
+static const char *s_sharpFs =
+    "#version 330 core\n"
+    "uniform sampler2D u_tex;\n"
+    "uniform vec2 u_at;                       /* the picture's corner in the window */\n"
+    "uniform vec2 u_step;                     /* target pixels to a window pixel, under 1 */\n"
+    "out vec4 o_colour;\n"
+    "void main() {\n"
+    "    vec2 p = (gl_FragCoord.xy - u_at) * u_step - 0.5;\n"
+    "    vec2 base = floor(p);\n"
+    "    vec2 f = clamp((p - base - 0.5) / u_step + 0.5, 0.0, 1.0);\n"
+    "    o_colour = vec4(textureLod(u_tex, (base + 0.5 + f) / vec2(textureSize(u_tex, 0)), 0.0).rgb, 1.0);\n"
+    "}\n";
 
 /* SMAA's passes: each shader is a prologue (the GLSL target, the preset, which half of SMAA.hlsl
    to compile, SMAA_RT_METRICS as a uniform: 1/w, 1/h, w, h of the target), SMAA.hlsl, and one of
@@ -1268,6 +1297,7 @@ void __cdecl port_GpuShutdown(void)
         if (gl.DeleteProgram) {
             gl.DeleteProgram(s_prog);
             gl.DeleteProgram(s_blitProg);
+            gl.DeleteProgram(s_sharpProg);
             gl.DeleteSamplers(6, s_samplers);
             gl.DeleteTextures(1, &s_white);
             gl.DeleteTextures(1, &s_frameTex);
@@ -1300,6 +1330,8 @@ void __cdecl port_GpuShutdown(void)
         SDL_GL_DeleteContext(s_ctx);
     s_ctx = NULL;
     s_fbo = s_fboColour = s_fboDepth = s_readFbo = s_readTex = 0;
+    s_sharpProg = 0;
+    s_sharpTried = 0;
     s_tw = s_th = 0;
     free(s_meshBuf);
     s_meshBuf = NULL;
@@ -2614,6 +2646,47 @@ static void gl_drawOverlay(int ww, int wh, int x, int y, int dw, int dh)
     gl.UseProgram(0);  /* the game's draws bind all of theirs again */
 }
 
+void __cdecl port_GpuSetScaleFilter(int sharp)
+{
+    s_sharp = sharp != 0;
+}
+
+/* The target into the window's framebuffer (bound) at x, y (from the bottom), dw x dh, larger than it
+   is, sharp-bilinear. 0 if the shader doesn't build: it is then for the blit. */
+static int gl_presentSharp(int x, int y, int dw, int dh)
+{
+    if (!s_sharpTried) {
+        s_sharpTried = 1;
+        s_sharpProg = gl_program(s_sharpVs, s_sharpFs);
+        if (s_sharpProg) {
+            gl.UseProgram(s_sharpProg);
+            gl.Uniform1i(gl.GetUniformLocation(s_sharpProg, "u_tex"), 0);
+            u_sharpAt = gl.GetUniformLocation(s_sharpProg, "u_at");
+            u_sharpStep = gl.GetUniformLocation(s_sharpProg, "u_step");
+        } else {
+            fprintf(stderr, "port: OpenGL: the sharp scale filter didn't build; scaling with the linear one\n");
+        }
+    }
+    if (!s_sharpProg)
+        return 0;
+    gl.Viewport(x, y, dw, dh);
+    gl.Disable(GL_BLEND);
+    gl.Disable(GL_DEPTH_TEST);
+    gl.Disable(GL_CULL_FACE);
+    gl.UseProgram(s_sharpProg);
+    gl.Uniform2f(u_sharpAt, (float)x, (float)y);
+    gl.Uniform2f(u_sharpStep, (float)s_tw / dw, (float)s_th / dh);
+    gl.ActiveTexture(GL_TEXTURE0);
+    gl.BindTexture(GL_TEXTURE_2D, s_fboColour);
+    gl.BindSampler(0, s_samplers[1]);  /* clamped, bilinear */
+    gl.BindVertexArray(s_blitVao);
+    gl.DrawArrays(GL_TRIANGLES, 0, 3);
+    gl.BindSampler(0, 0);
+    gl.BindVertexArray(0);
+    gl.UseProgram(0);  /* the game's draws bind all of theirs again */
+    return 1;
+}
+
 void __cdecl port_GpuPresent(void)
 {
     SDL_Window *window = port_GetWindow();
@@ -2641,9 +2714,11 @@ void __cdecl port_GpuPresent(void)
     gl.Viewport(0, 0, ww, wh);
     gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     gl.Clear(GL_COLOR_BUFFER_BIT);
-    gl.BindFramebuffer(GL_READ_FRAMEBUFFER, s_fbo);
-    gl.BlitFramebuffer(0, 0, s_tw, s_th, x, y, x + dw, y + dh, GL_COLOR_BUFFER_BIT,
-                      dw == s_tw && dh == s_th ? GL_NEAREST : GL_LINEAR);
+    if (!s_sharp || dw <= s_tw || dh <= s_th || !gl_presentSharp(x, y, dw, dh)) {
+        gl.BindFramebuffer(GL_READ_FRAMEBUFFER, s_fbo);
+        gl.BlitFramebuffer(0, 0, s_tw, s_th, x, y, x + dw, y + dh, GL_COLOR_BUFFER_BIT,
+                          dw == s_tw && dh == s_th ? GL_NEAREST : GL_LINEAR);
+    }
     gl_drawOverlay(ww, wh, x, wh - y - dh, dw, dh);
     if (overlayShot)
         gl_saveShotFrom(0, x, y, dw, dh);

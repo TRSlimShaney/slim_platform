@@ -45,7 +45,7 @@ server build (`scalefx_add_lobby`: a game name and protocol number of its own, s
 
 | Area | Files | Interface | What a game gives |
 |---|---|---|---|
-| Drawing | `gl_sdl.c` (OpenGL 3.3 core), `vblank_sdl.c` | `port_gpu.h` | Screen-space triangles in Direct3D's TL-vertex form, a small render state, textures in numbered slots, meshes kept on the GPU (Offroad's packs), the frame to present; the backend scales and letterboxes, anti-aliases (SMAA) and draws the menu's overlay |
+| Drawing | `gl_sdl.c` (OpenGL 3.3 core), `vblank_sdl.c` | `port_gpu.h` | Screen-space triangles in Direct3D's TL-vertex form, a small render state, textures in numbered slots, meshes kept on the GPU (Offroad's packs), the frame to present; the backend scales (bilinear, or sharp-bilinear with `port_GpuSetScaleFilter`) and letterboxes, anti-aliases (SMAA) and draws the menu's overlay |
 | Textures | `fsr.c`, `texcache.c` | `port_fsr.h`, `port_texcache.h` | Its texture uploads call the upscaler (FSR 1 EASU at 2-4x, RCAS, dedither) and the disk cache |
 | Window | `window_sdl.c` | `port_sdl.h` | The host makes the window through it: full screen or not, tiled for local play |
 | Input | `input_sdl.c` | `port_input.h` | Keys by Windows virtual-key code, joysticks and controllers in DirectInput's shape, force feedback, a wheel the port reads itself (`port_JoySetOwnWheel`); the scripted keys and pad buttons of test runs |

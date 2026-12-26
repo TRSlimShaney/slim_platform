@@ -116,6 +116,10 @@ void __cdecl port_GpuWriteFrameHi(const unsigned int *argb, int scale, int ux, i
                                   int y, int w, int h);
 void __cdecl port_GpuSetMipmaps(int on);
 void __cdecl port_GpuSetAniso(int n);
+/* The scale-filter setting: how port_GpuPresent enlarges the picture drawn to the window. 0 (the
+   default) bilinear; 1 sharp-bilinear: its pixels stay sharp and even at any size. Nothing else is
+   filtered by it, and a picture the window's size or larger is presented the same either way. At once. */
+void __cdecl port_GpuSetScaleFilter(int sharp);
 
 /* The 3D scene is finished and what follows is the HUD (d3d_port.c's port_SceneDone, from
    race_Draw): the post-process anti-aliasing (--aa) runs over the frame now, so the HUD is drawn
